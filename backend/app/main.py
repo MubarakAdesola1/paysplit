@@ -14,7 +14,9 @@ from .config import Settings
 from .ledger import entries
 from .execution_api import router as execution_router
 from .provider_api import router as provider_router
+from .hepaid_api import router as hepaid_router
 from .history_api import router as history_router
+from .ledger_models import BeneficiaryPayout
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -82,6 +84,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             with engine.connect() as connection:
                 connection.execute(select(entries.c.account_id).limit(1))
+                connection.execute(select(BeneficiaryPayout.outcome_id).limit(0))
         except SQLAlchemyError as exc:
             raise HTTPException(status_code=503, detail="The database is not ready.") from exc
         return {"status": "ready"}
@@ -90,6 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(split_router)
     app.include_router(execution_router)
     app.include_router(provider_router)
+    app.include_router(hepaid_router)
     app.include_router(history_router)
     return app
 

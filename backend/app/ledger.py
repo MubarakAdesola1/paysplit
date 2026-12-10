@@ -1,13 +1,14 @@
 from datetime import date
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import BigInteger, String, Uuid, case, column, func, select, table
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .allocation import allocate
-from .ledger_models import LedgerAccount, LedgerMovement, SalaryCredit, SplitOutcome, SplitRun
-from .models import MAX_TARGET_KOBO, SCHEMA, Profile, SplitRule, Wallet
+from .ledger_models import BeneficiaryPayout, LedgerAccount, LedgerMovement, SalaryCredit, SplitOutcome, SplitRun
+from .models import MAX_TARGET_KOBO, SCHEMA, Beneficiary, Profile, SplitRule, Wallet
+from .provider_models import HePaidSalaryAccount
 
 entries = table(
     "ledger_entries",
@@ -102,7 +103,19 @@ def execute_split(session: Session, owner_id: UUID, pay_cycle: date, trigger: st
     if not rules:
         raise ExecutionError(409, "At least one active rule is required to run a split.")
 
-    planned = allocate(source.amount_kobo, rules, max(0, account_balance(session, source.credit_account_id)))
+    hepaid_account = session.get(HePaidSalaryAccount, owner_id) if credit.reference.startswith("hepaid:") else None
+    destinations = {}
+    if hepaid_account is not None:
+        destinations = dict(session.execute(select(Beneficiary.id, Beneficiary.payout_destination).where(
+            Beneficiary.owner_id == owner_id, Beneficiary.payout_destination.is_not(None),
+        )).all())
+    unavailable = {rule.id for rule in rules
+                   if hepaid_account is not None and rule.beneficiary_id is not None and rule.beneficiary_id not in destinations}
+    funded = allocate(source.amount_kobo, (rule for rule in rules if rule.id not in unavailable),
+                      max(0, account_balance(session, source.credit_account_id)))
+    planned_by_rule = {row.rule.id: row for row in funded}
+    planned = [allocate(source.amount_kobo, [rule], 0)[0] if rule.id in unavailable else planned_by_rule[rule.id]
+               for rule in rules]
     wallet_total = sum(row.projected_kobo for row in planned if row.rule.wallet_id is not None)
     simulated_total = sum(row.projected_kobo for row in planned if row.rule.beneficiary_id is not None)
     run = SplitRun(
@@ -115,25 +128,36 @@ def execute_split(session: Session, owner_id: UUID, pay_cycle: date, trigger: st
 
     for position, row in enumerate(planned, 1):
         rule = row.rule
+        outcome_id = uuid4()
         movement = None
         skip_reason = None
         if row.projected_kobo == 0:
             status = "skipped"
-            skip_reason = "rounds_to_zero" if row.requested_kobo == 0 else "insufficient_funds"
+            skip_reason = "rounds_to_zero" if row.requested_kobo == 0 else (
+                "recipient_required" if rule.id in unavailable else "insufficient_funds"
+            )
         elif rule.wallet_id is not None:
             wallet = _account(session, owner_id, "wallet", rule.wallet_id)
             movement = _post(session, owner_id, source.credit_account_id, wallet.id, row.projected_kobo, "wallet_allocation")
             status = "wallet_posted"
+        elif hepaid_account is not None:
+            payout = _account(session, owner_id, "payout")
+            movement = _post(session, owner_id, source.credit_account_id, payout.id, row.projected_kobo, "payout_reserve")
+            status = "beneficiary_queued"
         else:
             status = "beneficiary_simulated"
 
         session.add(SplitOutcome(
-            owner_id=owner_id, run_id=run.id, rule_id=rule.id, rule_name=rule.name,
+            id=outcome_id, owner_id=owner_id, run_id=run.id, rule_id=rule.id, rule_name=rule.name,
             destination_type="wallet" if rule.wallet_id is not None else "beneficiary",
             destination_id=rule.wallet_id or rule.beneficiary_id, priority=rule.priority, position=position,
             requested_kobo=row.requested_kobo, allocated_kobo=row.projected_kobo,
             status=status, skip_reason=skip_reason, movement_id=movement.id if movement is not None else None,
         ))
+        if status == "beneficiary_queued":
+            session.flush()
+            session.add(BeneficiaryPayout(outcome_id=outcome_id, owner_id=owner_id, product_id=hepaid_account.product_id,
+                                          destination=destinations[rule.beneficiary_id]))
     session.flush()
     return run
 
@@ -182,7 +206,7 @@ def record_confirmed_salary(
         return credit, None, str(exc)
 
 
-def reverse_movement(session: Session, owner_id: UUID, movement_id: UUID) -> LedgerMovement:
+def reverse_movement(session: Session, owner_id: UUID, movement_id: UUID, *, provider_release: bool = False) -> LedgerMovement:
     """Post the inverse movement and retain the original journal entry."""
     _lock_profile(session, owner_id)
     original = session.scalar(select(LedgerMovement).where(
@@ -192,6 +216,8 @@ def reverse_movement(session: Session, owner_id: UUID, movement_id: UUID) -> Led
         raise ExecutionError(404, "Ledger movement not found.")
     if original.kind == "reversal":
         raise ExecutionError(409, "Select an original movement to reverse.")
+    if original.kind == "payout_reserve" and not provider_release:
+        raise ExecutionError(409, "A payout reserve requires a confirmed provider failure or reversal.")
     existing = _reversal(session, original.id)
     if existing is not None:
         return existing
@@ -203,7 +229,7 @@ def reverse_movement(session: Session, owner_id: UUID, movement_id: UUID) -> Led
             .where(SalaryCredit.movement_id == original.id, SplitOutcome.movement_id.is_not(None))
         )
         if any(_reversal(session, movement_id) is None for movement_id in postings):
-            raise ExecutionError(409, "Reverse the wallet allocations before reversing this salary credit.")
+            raise ExecutionError(409, "Reverse the wallet allocations and release any payout reserves before reversing this salary credit.")
     if account_balance(session, original.credit_account_id) < original.amount_kobo:
         raise ExecutionError(409, "Insufficient posted balance to reverse this movement.")
     return _post(

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.ledger import entries
 from app.ledger_models import LedgerMovement, SalaryCredit, SplitRun
+from app.paystack import DVA_UNAVAILABLE
 from app.provider_models import IdentityAttempt
 from conftest import make_client
 
@@ -33,6 +34,7 @@ class Sandbox:
         self.reference = "fixture-" + uuid4().hex
         self.requests = []
         self.customer_exists = False
+        self.verify_http_status = 200
         self.provider_account = {
             "id": uuid4().int % 10**12 + 1, "account_number": self.account_number, "active": True, "assigned": True,
             "account_name": "PaySplit / Fictional Tester", "currency": "NGN",
@@ -52,6 +54,8 @@ class Sandbox:
         path = request.url.path
         self.requests.append((request.method, path))
         if path.startswith("/transaction/verify/") and request.method == "GET":
+            if self.verify_http_status != 200:
+                return httpx.Response(self.verify_http_status, json={"status": False, "message": "Transaction not found."})
             return httpx.Response(200, json={"status": True, "data": self.verified})
         if path.startswith("/customer/") and request.method == "GET":
             assert path == "/customer/alice-token@example.test"
@@ -170,6 +174,53 @@ def test_test_key_required():
         Settings(_env_file=None, paystack_test_secret_key="sk_live_fixture")
 
 
+def test_unavailable_dva_is_reported_and_linked_account_is_recovered_before_retry(sandbox_app, caplog):
+    api, sandbox = sandbox_app
+    assert send_event(api, "dojah", identity_event(api)).status_code == 200
+    sandbox.customer_exists = True
+    linked = False
+    creates = 0
+    private_marker = "private-customer-fixture@example.test"
+
+    def provider(request):
+        nonlocal creates
+        assert request.headers["authorization"] == f"Bearer {PAYSTACK_KEY}"
+        path = request.url.path
+        if path.startswith("/customer/") and request.method == "GET":
+            data = {
+                "domain": "test", "email": "alice-token@example.test", "customer_code": sandbox.customer_code,
+                **NAMES, "dedicated_account": {"id": sandbox.provider_account["id"]} if linked else None,
+            }
+            return httpx.Response(200, json={"status": True, "data": data})
+        if path == "/dedicated_account" and request.method == "POST":
+            creates += 1
+            assert json.loads(request.content) == {"customer": sandbox.customer_code, "preferred_bank": "test-bank"}
+            return httpx.Response(403, json={
+                "status": False, "message": f"Dedicated accounts are not available. {private_marker}",
+            })
+        if path == f"/dedicated_account/{sandbox.provider_account['id']}" and request.method == "GET":
+            return httpx.Response(200, json={"status": True, "data": sandbox.provider_account})
+        pytest.fail("Unexpected provider operation")
+
+    with httpx.Client(transport=httpx.MockTransport(provider)) as client:
+        api.app.state.provider_client = client
+        with caplog.at_level("INFO", logger="uvicorn.error.paysplit.paystack"):
+            failed = api.post("/api/v1/salary-account", headers=ALICE, json=NAMES)
+            assert failed.status_code == 502 and failed.json()["detail"] == DVA_UNAVAILABLE
+            assert api.get("/api/v1/salary-account", headers=ALICE).json()["status"] == "failed"
+            linked = True
+            recovered = api.post("/api/v1/salary-account", headers=ALICE, json=NAMES)
+        assert recovered.status_code == 200 and recovered.json()["status"] == "ready"
+        assert api.get("/api/v1/salary-account", headers=ALICE).json() == recovered.json()
+
+    assert creates == 1
+    assert "step=create_dedicated_account upstream_status=403" in caplog.text
+    assert DVA_UNAVAILABLE in caplog.text
+    assert "step=fetch_dedicated_account upstream_status=200" in caplog.text
+    for private_value in (private_marker, sandbox.account_number, sandbox.customer_code, PAYSTACK_KEY):
+        assert private_value not in caplog.text
+
+
 def test_invalid_paystack_signature_does_not_call_provider(sandbox_app):
     api, sandbox = sandbox_app
     payload = {"event": "charge.success", "data": sandbox.verified}
@@ -195,6 +246,38 @@ def test_verified_paystack_mismatches_do_not_credit(sandbox_app, mismatch):
     response = send_event(api, "paystack", {"event": "charge.success", "data": event})
     assert response.status_code == 422, response.text
     assert api.get("/api/v1/transaction-history", headers=ALICE).json() == []
+
+
+def test_deposit_redelivery_posts_once_after_provider_confirms_transaction(sandbox_app):
+    api, sandbox = sandbox_app
+    provision(api)
+    wallet = api.post("/api/v1/wallets", headers=ALICE, json={"name": "Salary Savings", "category": "Savings"})
+    assert wallet.status_code == 201
+    rule = api.post("/api/v1/split-rules", headers=ALICE, json={
+        "name": "Savings allocation", "wallet_id": wallet.json()["id"], "priority": 1, "fixed_kobo": 6_000_000,
+    })
+    assert rule.status_code == 201
+    status = api.put(f"/api/v1/split-rules/{rule.json()['id']}/status", headers=ALICE, json={"status": "active"})
+    assert status.status_code == 200
+    event = {"event": "charge.success", "data": deepcopy(sandbox.verified)}
+
+    sandbox.verify_http_status = 404
+    assert send_event(api, "paystack", event).status_code == 503
+    sandbox.verify_http_status = 200
+    sandbox.verified["status"] = "pending"
+    assert send_event(api, "paystack", event).status_code == 422
+    assert api.get("/api/v1/salary-credits", headers=ALICE).json() == []
+    assert api.get("/api/v1/transaction-history", headers=ALICE).json() == []
+
+    sandbox.verified["status"] = "success"
+    posted = send_event(api, "paystack", event)
+    assert posted.status_code == 200 and posted.json()["run_id"]
+    replay = send_event(api, "paystack", event)
+    assert replay.status_code == 200 and replay.json() == posted.json()
+    credits = api.get("/api/v1/salary-credits", headers=ALICE).json()
+    assert len(credits) == 1 and credits[0]["run_id"] == posted.json()["run_id"]
+    history = api.get("/api/v1/transaction-history", headers=ALICE).json()
+    assert len(history) == 2 and all(row["status"] == "posted" for row in history)
 
 
 def test_test_deposit_posts_once_and_keeps_beneficiaries_out_of_ledger(sandbox_app, users):

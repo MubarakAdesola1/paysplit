@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger, CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint,
-    Index, SmallInteger, String, UniqueConstraint, Uuid, func, text,
+    Index, LargeBinary, SmallInteger, String, UniqueConstraint, Uuid, func, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -19,7 +19,7 @@ class LedgerAccount(Base):
         ForeignKeyConstraint(["owner_id", "wallet_id"], ["paysplit.wallets.owner_id", "paysplit.wallets.id"]),
         CheckConstraint(
             "(kind = 'wallet' AND wallet_id IS NOT NULL) OR "
-            "(kind IN ('salary', 'clearing') AND wallet_id IS NULL)",
+            "(kind IN ('salary', 'clearing', 'payout') AND wallet_id IS NULL)",
             name="ledger_account_kind",
         ),
     )
@@ -48,7 +48,7 @@ class LedgerMovement(Base):
         CheckConstraint("amount_kobo > 0", name="ledger_movement_positive"),
         CheckConstraint("debit_account_id <> credit_account_id", name="ledger_distinct_accounts"),
         CheckConstraint(
-            "(kind IN ('salary_credit', 'wallet_allocation') AND reversal_of_id IS NULL) OR "
+            "(kind IN ('salary_credit', 'wallet_allocation', 'payout_reserve') AND reversal_of_id IS NULL) OR "
             "(kind = 'reversal' AND reversal_of_id IS NOT NULL AND reversal_of_id <> id)",
             name="ledger_movement_kind",
         ),
@@ -116,6 +116,7 @@ class SplitOutcome(Base):
         ForeignKeyConstraint(["owner_id", "movement_id"], ["paysplit.ledger_movements.owner_id", "paysplit.ledger_movements.id"]),
         UniqueConstraint("run_id", "rule_id", name="split_outcome_one_per_rule"),
         UniqueConstraint("run_id", "position", name="split_outcome_order"),
+        UniqueConstraint("owner_id", "id", name="split_outcome_owner_id_key"),
         UniqueConstraint("movement_id", name="split_outcome_one_per_movement"),
         CheckConstraint("destination_type IN ('wallet', 'beneficiary')", name="split_outcome_destination_type"),
         CheckConstraint(
@@ -123,6 +124,8 @@ class SplitOutcome(Base):
             "(status = 'skipped' AND allocated_kobo = 0 AND skip_reason IS NOT NULL AND movement_id IS NULL) OR "
             "(status = 'wallet_posted' AND destination_type = 'wallet' AND allocated_kobo = requested_kobo "
             "AND allocated_kobo > 0 AND skip_reason IS NULL AND movement_id IS NOT NULL) OR "
+            "(status = 'beneficiary_queued' AND destination_type = 'beneficiary' "
+            "AND allocated_kobo = requested_kobo AND allocated_kobo > 0 AND skip_reason IS NULL AND movement_id IS NOT NULL) OR "
             "(status = 'beneficiary_simulated' AND destination_type = 'beneficiary' "
             "AND allocated_kobo = requested_kobo AND allocated_kobo > 0 AND skip_reason IS NULL AND movement_id IS NULL))",
             name="split_outcome_amounts",
@@ -143,3 +146,18 @@ class SplitOutcome(Base):
     status: Mapped[str] = mapped_column(String(24))
     skip_reason: Mapped[str | None] = mapped_column(String(24))
     movement_id: Mapped[UUID | None] = mapped_column(Uuid)
+
+
+class BeneficiaryPayout(Base):
+    __tablename__ = "beneficiary_payouts"
+    __table_args__ = (
+        ForeignKeyConstraint(["owner_id", "outcome_id"], ["paysplit.split_outcomes.owner_id", "paysplit.split_outcomes.id"]),
+        CheckConstraint("status IN ('queued', 'pending', 'succeeded', 'failed', 'reversed')", name="beneficiary_payout_status"),
+    )
+
+    outcome_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(Uuid)
+    product_id: Mapped[UUID] = mapped_column(Uuid)
+    destination: Mapped[bytes] = mapped_column(LargeBinary)
+    provider_id: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
+    status: Mapped[str] = mapped_column(String(12), server_default=text("'queued'"))

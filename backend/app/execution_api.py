@@ -2,14 +2,15 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import aliased
 
 from .api import Database, User
 from .ledger import ExecutionError, execute_split
-from .ledger_models import LedgerMovement, SalaryCredit, SplitOutcome, SplitRun
+from .ledger_models import BeneficiaryPayout, LedgerMovement, SalaryCredit, SplitOutcome, SplitRun
+from .payouts import payout_reference, reconcile_run
 
 router = APIRouter(prefix="/api/v1", tags=["salary and split runs"])
 
@@ -43,9 +44,11 @@ class OutcomeRead(BaseModel):
     priority: int
     requested_kobo: int
     allocated_kobo: int
-    status: Literal["wallet_posted", "beneficiary_simulated", "skipped"]
+    status: Literal["wallet_posted", "beneficiary_simulated", "beneficiary_queued", "skipped"]
     skip_reason: str | None
     movement_id: UUID | None
+    payout_status: Literal["queued", "pending", "succeeded", "failed", "reversed"] | None = None
+    payout_reference: str | None = None
 
 
 class RunRead(BaseModel):
@@ -56,20 +59,31 @@ class RunRead(BaseModel):
     allocated_kobo: int
     wallet_allocated_kobo: int
     simulated_beneficiary_kobo: int
+    beneficiary_payout_kobo: int
     remaining_kobo: int
     outcomes: list[OutcomeRead]
 
 
 def read_run(session: Database, run: SplitRun) -> RunRead:
     credit = session.get_one(SalaryCredit, run.salary_credit_id)
-    rows = session.scalars(select(SplitOutcome).where(
+    rows = session.execute(select(SplitOutcome, BeneficiaryPayout.status).outerjoin(
+        BeneficiaryPayout, BeneficiaryPayout.outcome_id == SplitOutcome.id,
+    ).where(
         SplitOutcome.run_id == run.id, SplitOutcome.owner_id == run.owner_id,
-    ).order_by(SplitOutcome.position))
+    ).order_by(SplitOutcome.position)).all()
+    payout_total = sum(row.allocated_kobo for row, status in rows if status is not None)
+    outcomes = []
+    for row, status in rows:
+        outcome = OutcomeRead.model_validate(row)
+        if status:
+            outcome.payout_status = status
+            outcome.payout_reference = payout_reference(row.id)
+        outcomes.append(outcome)
     return RunRead(
         id=run.id, pay_cycle=credit.pay_cycle, trigger=run.trigger, salary_kobo=run.salary_kobo,
         allocated_kobo=run.wallet_allocated_kobo + run.simulated_beneficiary_kobo,
-        wallet_allocated_kobo=run.wallet_allocated_kobo, simulated_beneficiary_kobo=run.simulated_beneficiary_kobo,
-        remaining_kobo=run.remaining_kobo, outcomes=[OutcomeRead.model_validate(row) for row in rows],
+        wallet_allocated_kobo=run.wallet_allocated_kobo, simulated_beneficiary_kobo=run.simulated_beneficiary_kobo - payout_total,
+        beneficiary_payout_kobo=payout_total, remaining_kobo=run.remaining_kobo, outcomes=outcomes,
     )
 
 
@@ -91,12 +105,12 @@ def list_salary_credits(user: User, session: Database):
 
 
 @router.post("/split-runs", response_model=RunRead)
-def run_now(payload: RunRequest, user: User, session: Database):
+def run_now(payload: RunRequest, request: Request, user: User, session: Database):
     try:
         run = execute_split(session, user.id, payload.pay_cycle)
-        response = read_run(session, run)
         session.commit()
-        return response
+        reconcile_run(session, request.app.state.provider_client, request.app.state.settings, user.id, run.id)
+        return read_run(session, run)
     except ExecutionError as error:
         raise HTTPException(status_code=error.status, detail=str(error)) from error
 
@@ -106,4 +120,13 @@ def get_run(run_id: UUID, user: User, session: Database):
     run = session.scalar(select(SplitRun).where(SplitRun.id == run_id, SplitRun.owner_id == user.id))
     if run is None:
         raise HTTPException(status_code=404, detail="Split run not found.")
+    return read_run(session, run)
+
+
+@router.post("/split-runs/{run_id}/reconcile", response_model=RunRead)
+def reconcile(run_id: UUID, request: Request, user: User, session: Database):
+    run = session.scalar(select(SplitRun).where(SplitRun.id == run_id, SplitRun.owner_id == user.id))
+    if run is None:
+        raise HTTPException(404, "Split run not found.")
+    reconcile_run(session, request.app.state.provider_client, request.app.state.settings, user.id, run.id)
     return read_run(session, run)

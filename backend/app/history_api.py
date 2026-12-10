@@ -4,12 +4,12 @@ from uuid import UUID
 
 from fastapi import APIRouter
 from pydantic import BaseModel
-from sqlalchemy import String, case, literal, select, union_all
+from sqlalchemy import String, case, cast, literal, select, union_all
 from sqlalchemy.orm import aliased
 
 from .api import Database, User
 from .ledger import account_balance
-from .ledger_models import LedgerAccount, LedgerMovement, SalaryCredit, SplitOutcome, SplitRun
+from .ledger_models import BeneficiaryPayout, LedgerAccount, LedgerMovement, SalaryCredit, SplitOutcome, SplitRun
 
 router = APIRouter(prefix="/api/v1", tags=["ledger history"])
 
@@ -20,7 +20,8 @@ class HistoryEntry(BaseModel):
     date: datetime
     amount_kobo: int
     destination_type: Literal["salary", "wallet", "beneficiary"]
-    status: Literal["posted", "awaiting_payout_integration", "skipped"]
+    status: Literal["posted", "awaiting_payout_integration", "skipped", "payout_queued", "payout_pending",
+                    "payout_succeeded", "payout_failed", "payout_reversed"]
     reference: str | None = None
     note: str | None = None
 
@@ -47,15 +48,21 @@ def transaction_history(user: User, session: Database):
             LedgerMovement.posted_at.label("date"), LedgerMovement.amount_kobo,
             case(
                 (LedgerMovement.kind == "wallet_allocation", "wallet"),
+                (LedgerMovement.kind == "payout_reserve", "beneficiary"),
                 (debit.kind == "wallet", "wallet"),
+                (debit.kind == "payout", "beneficiary"),
                 else_="salary",
             ).label("destination_type"),
-            literal("posted").label("status"), SalaryCredit.reference,
+            case((BeneficiaryPayout.status.is_not(None), literal("payout_") + BeneficiaryPayout.status),
+                 else_="posted").label("status"),
+            case((BeneficiaryPayout.outcome_id.is_not(None), literal("paysplit-payout-") + cast(BeneficiaryPayout.outcome_id, String)),
+                 else_=SalaryCredit.reference).label("reference"),
             literal(None, String).label("note"),
         )
         .join(debit, debit.id == LedgerMovement.debit_account_id)
         .outerjoin(SalaryCredit, SalaryCredit.movement_id == LedgerMovement.id)
         .outerjoin(SplitOutcome, SplitOutcome.movement_id == LedgerMovement.id)
+        .outerjoin(BeneficiaryPayout, BeneficiaryPayout.outcome_id == SplitOutcome.id)
         .where(LedgerMovement.owner_id == user.id)
     )
     outcomes = (

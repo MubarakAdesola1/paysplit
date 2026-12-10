@@ -1,0 +1,247 @@
+import { createClient } from '@supabase/supabase-js'
+
+const configuredApiUrl = import.meta.env.VITE_API_BASE_URL?.trim()
+export const walletApiMode = Boolean(configuredApiUrl)
+const apiPrefix = '/api/v1'
+const apiUrlError = 'Set VITE_API_BASE_URL to an absolute PaySplit API URL, such as http://127.0.0.1:8000.'
+
+function resolveApiUrl(value) {
+  try {
+    const url = new URL(value)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null
+    const path = url.pathname.replace(/\/+$/, '')
+    return url.origin + (path.endsWith(apiPrefix) ? path : path + apiPrefix)
+  } catch {
+    return null
+  }
+}
+
+const baseUrl = walletApiMode ? resolveApiUrl(configuredApiUrl) : null
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim()
+const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
+
+function configureAuth() {
+  if (!walletApiMode) return { client: null, error: '' }
+  if (!baseUrl) return { client: null, error: apiUrlError }
+  if (!supabaseUrl || !publishableKey) {
+    return { client: null, error: 'Wallet API mode requires VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
+  }
+  try {
+    return { client: createClient(supabaseUrl, publishableKey), error: '' }
+  } catch {
+    return { client: null, error: 'The Supabase settings for wallet API mode are invalid.' }
+  }
+}
+const { client, error } = configureAuth()
+export const walletAuth = client
+export const walletConfigurationError = error
+
+export class WalletApiError extends Error {
+  constructor(message, status) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function request(path, { body, signal, method = body === undefined ? 'GET' : 'POST' } = {}) {
+  if (!walletAuth) throw new WalletApiError(walletConfigurationError || 'Wallet API mode is disabled.')
+  const { data: { session }, error: authError } = await walletAuth.auth.getSession()
+  if (authError || !session?.access_token) {
+    throw new WalletApiError('Sign in to your Supabase account to access PaySplit API data.', 401)
+  }
+  let response
+  try {
+    response = await fetch(baseUrl + path, {
+      method,
+      headers: {
+        Authorization: 'Bearer ' + session.access_token,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal
+    })
+  } catch (cause) {
+    if (cause.name === 'AbortError') throw cause
+    throw new WalletApiError('The browser received no response from the PaySplit API. Check that FastAPI is running and allows this frontend origin.')
+  }
+  const result = await response.json().catch(() => null)
+  if (!response.ok) {
+    if (response.status === 401) throw new WalletApiError('Your Supabase session was rejected. Sign in again.', 401)
+    const detail = result?.detail
+    if (response.status === 404 && (!detail || detail === 'Not Found')) {
+      throw new WalletApiError(`PaySplit API route not found (HTTP 404, ${method} ${apiPrefix}${path}).`, 404)
+    }
+    const validation = Array.isArray(detail) ? detail[0]?.msg : null
+    throw new WalletApiError(typeof detail === 'string' ? detail : validation || `PaySplit API request failed (HTTP ${response.status}).`, response.status)
+  }
+  if (!result) throw new WalletApiError('The configured PaySplit API returned a non-JSON response. Check VITE_API_BASE_URL.', response.status)
+  return result
+}
+
+function displayWallet(wallet) {
+  return {
+    id: wallet.id,
+    name: wallet.name,
+    category: wallet.category,
+    color: wallet.color,
+    type: 'wallet',
+    target: wallet.target_kobo === null ? 0 : wallet.target_kobo / 100,
+    balance: wallet.balance_kobo / 100
+  }
+}
+
+export function targetKobo(value) {
+  if (value === null || value === '') return null
+  const parts = /^(\d*)(?:\.(\d{0,2}))?$/.exec(value)
+  if (!parts || !/\d/.test(value)) {
+    throw new WalletApiError('Enter a budget target with up to two decimal places.')
+  }
+  const amount = Number(parts[1]) * 100 + Number((parts[2] || '').padEnd(2, '0'))
+  if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100_000_000_000) {
+    throw new WalletApiError('Enter a target between ₦0.01 and ₦1,000,000,000.')
+  }
+  return amount
+}
+
+export const walletApi = {
+  async list(signal) {
+    const response = await request('/wallets', { signal })
+    if (!Array.isArray(response)) throw new WalletApiError('The wallet API returned an unexpected wallet list.')
+    return response.map(displayWallet)
+  },
+  async create({ name, category, target, color }) {
+    const payload = { name, category, target_kobo: targetKobo(target), color }
+    return displayWallet(await request('/wallets', { body: payload }))
+  }
+}
+
+
+function displayBeneficiary(item) {
+  return {
+    id: item.id, name: item.name, category: item.category, narration: item.narration,
+    type: 'beneficiary', bankName: item.bank_name, lastFour: item.account_last_four, payoutReady: item.payout_ready
+  }
+}
+
+export const beneficiaryApi = {
+  async list(signal) {
+    return (await request('/beneficiaries', { signal })).map(displayBeneficiary)
+  },
+  async save({ id, name, category, bankName, accountNumber, bankCode, narration }) {
+    const body = { name, category, bank_name: bankName, narration }
+    if (accountNumber) body.account_number = accountNumber
+    if (bankCode) body.bank_code = bankCode
+    const path = id ? '/beneficiaries/' + id : '/beneficiaries'
+    return displayBeneficiary(await request(path, { body, method: id ? 'PUT' : 'POST' }))
+  }
+}
+
+export async function listDestinations(signal) {
+  const [wallets, beneficiaries] = await Promise.all([walletApi.list(signal), beneficiaryApi.list(signal)])
+  return [...wallets, ...beneficiaries]
+}
+
+function scaledNumber(value, label, minimum, maximum) {
+  const parts = /^(\d*)(?:\.(\d{0,2}))?$/.exec(value)
+  const amount = parts && /\d/.test(value) ? Number(parts[1]) * 100 + Number((parts[2] || '').padEnd(2, '0')) : NaN
+  if (!Number.isSafeInteger(amount) || amount < minimum || amount > maximum) {
+    throw new WalletApiError(label)
+  }
+  return amount
+}
+
+export function previewSalaryKobo(value) {
+  return scaledNumber(value, 'Enter a salary between ₦0 and ₦1,000,000,000 with up to two decimal places.', 0, 100_000_000_000)
+}
+
+function displayRule(rule) {
+  return {
+    id: rule.id, name: rule.name, priority: rule.priority, status: rule.status,
+    destinationId: rule.wallet_id ?? rule.beneficiary_id,
+    method: rule.fixed_kobo === null ? 'percentage' : 'fixed',
+    value: (rule.fixed_kobo ?? rule.percentage_bps) / 100
+  }
+}
+
+export const splitRuleApi = {
+  async list(signal) {
+    return (await request('/split-rules', { signal })).map(displayRule)
+  },
+  async save(draft, destination) {
+    if (!destination) throw new WalletApiError('Choose a destination.')
+    const body = { name: draft.name.trim(), priority: Number(draft.priority) }
+    body[destination.type === 'wallet' ? 'wallet_id' : 'beneficiary_id'] = destination.id
+    if (draft.method === 'percentage') {
+      body.percentage_bps = scaledNumber(draft.value, 'Enter a percentage from 0.01 to 100 with up to two decimal places.', 1, 10_000)
+    } else {
+      body.fixed_kobo = targetKobo(draft.value)
+    }
+    const path = draft.id ? '/split-rules/' + draft.id : '/split-rules'
+    return displayRule(await request(path, { body, method: draft.id ? 'PUT' : 'POST' }))
+  },
+  preview(salary, ruleIds, signal) {
+    return request('/split-rules/preview', { body: { salary_kobo: previewSalaryKobo(salary), rule_ids: ruleIds }, signal })
+  },
+  updateStatus(id, status) {
+    return request('/split-rules/' + id + '/status', { method: 'PUT', body: { status } })
+  }
+}
+
+export const splitRunApi = {
+  listSalaryCredits(signal) {
+    return request('/salary-credits', { signal })
+  },
+  run(payCycle) {
+    return request('/split-runs', { body: { pay_cycle: payCycle } })
+  },
+  read(id) {
+    return request('/split-runs/' + id)
+  },
+  reconcile(id) {
+    return request('/split-runs/' + id + '/reconcile', { method: 'POST' })
+  }
+}
+
+export const providerApi = {
+  identity(signal) {
+    return request('/identity-verification', { signal })
+  },
+  startIdentity() {
+    return request('/identity-verification/attempts', { method: 'POST' })
+  },
+  salaryAccount(signal) {
+    return request('/salary-account', { signal })
+  },
+  provisionSalaryAccount(body) {
+    return request('/salary-account', { body })
+  },
+  salaryBalance(signal) {
+    return request('/salary-balance', { signal })
+  }
+}
+
+const historyStatuses = {
+  posted: 'Posted',
+  awaiting_payout_integration: 'Awaiting payout integration',
+  payout_queued: 'Payout queued',
+  payout_pending: 'Payout pending',
+  payout_succeeded: 'Payout succeeded',
+  payout_failed: 'Payout failed',
+  payout_reversed: 'Payout reversed',
+  skipped: 'Skipped'
+}
+
+export async function listTransactionHistory(signal) {
+  return (await request('/transaction-history', { signal })).map(row => ({
+    id: row.id,
+    reference: row.reference,
+    name: row.name,
+    date: row.date,
+    amount: row.amount_kobo / 100,
+    status: historyStatuses[row.status],
+    posted: row.status === 'posted' || row.status === 'payout_succeeded',
+    destinationType: row.destination_type,
+    note: row.note === 'rounds_to_zero' ? 'Rounds down to zero' :
+      row.note === 'insufficient_funds' ? 'Insufficient funds' : row.note === 'recipient_required' ? 'Test payout details required' : ''
+  }))
+}

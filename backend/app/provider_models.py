@@ -40,3 +40,18 @@ class SalaryAccount(Base):
     account_number: Mapped[str | None] = mapped_column(String(10), unique=True)
     bank_name: Mapped[str | None] = mapped_column(String(120))
     account_name: Mapped[str | None] = mapped_column(String(160))
+
+
+class HePaidSalaryAccount(Base):
+    __tablename__ = "hepaid_salary_accounts"
+    __table_args__ = (
+        CheckConstraint("account_number ~ '^[0-9]{10}$'", name="hepaid_salary_account_number_format"),
+    )
+
+    owner_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("paysplit.profiles.id"), primary_key=True)
+    provider_id: Mapped[UUID] = mapped_column(Uuid, unique=True)
+    product_id: Mapped[UUID] = mapped_column(Uuid)
+    reference: Mapped[str] = mapped_column(String(100), unique=True)
+    account_number: Mapped[str] = mapped_column(String(10), unique=True)
+    bank_name: Mapped[str] = mapped_column(String(120))
+    account_name: Mapped[str] = mapped_column(String(160))

@@ -26,6 +26,25 @@ class Settings(BaseSettings):
     dojah_sandbox_widget_id: str | None = None
     dojah_webhook_secret: SecretStr | None = None
     paystack_test_secret_key: SecretStr | None = None
+    salary_payment_provider: Literal["paystack", "hepaid"] = "paystack"
+    hepaid_secret_key: SecretStr | None = None
+    hepaid_webhook_secret: SecretStr | None = None
+    hepaid_sandbox_bvn: SecretStr | None = None
+    hepaid_recipient_encryption_key: SecretStr | None = None
+
+    @field_validator("hepaid_secret_key")
+    @classmethod
+    def validate_hepaid_test_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value and not value.get_secret_value().startswith("hp_test_sk_"):
+            raise ValueError("HEPAID_SECRET_KEY must be a HePaid test secret key")
+        return value
+
+    @field_validator("hepaid_sandbox_bvn")
+    @classmethod
+    def validate_hepaid_fixture_identity(cls, value: SecretStr | None) -> SecretStr | None:
+        if value and value.get_secret_value() != "22222222222":
+            raise ValueError("HEPAID_SANDBOX_BVN must be the documented synthetic HePaid sample")
+        return value
 
     @field_validator("dojah_sandbox_app_id", "dojah_sandbox_public_key", "dojah_sandbox_widget_id", "dojah_webhook_secret", mode="before")
     @classmethod

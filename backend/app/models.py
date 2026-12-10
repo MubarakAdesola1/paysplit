@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Identity, MetaData, SmallInteger, String, UniqueConstraint, Uuid, func, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Identity, LargeBinary, MetaData, SmallInteger, String, UniqueConstraint, Uuid, func, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 SCHEMA = "paysplit"
@@ -53,6 +53,11 @@ class Beneficiary(Base):
     category: Mapped[str] = mapped_column(String(16))
     bank_name: Mapped[str] = mapped_column(String(60))
     account_last_four: Mapped[str] = mapped_column(String(4))
+    payout_destination: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+    @property
+    def payout_ready(self) -> bool:
+        return self.payout_destination is not None
     narration: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

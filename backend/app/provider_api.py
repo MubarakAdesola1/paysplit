@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from secrets import token_hex
 from typing import Annotated
@@ -11,13 +12,15 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .api import Database, User, ensure_profile
+from .hepaid import HePaid
 from .ledger import ExecutionError, record_confirmed_salary
 from .models import Profile
 from .paystack import Deposit, Paystack, ProviderError, as_object, pay_cycle
-from .provider_models import IdentityAttempt, SalaryAccount
+from .provider_models import HePaidSalaryAccount, IdentityAttempt, SalaryAccount
 
 router = APIRouter(prefix="/api/v1", tags=["provider sandbox"])
 ATTEMPT_DURATION = timedelta(hours=24)
+logger = logging.getLogger("uvicorn.error.paysplit.dojah")
 
 
 def lock_profile(session, owner_id) -> Profile:
@@ -92,7 +95,16 @@ async def signed_event(request: Request, header: str, secret, algorithm) -> dict
 
 
 async def dojah_event(request: Request) -> dict:
-    return await signed_event(request, "x-dojah-signature", request.app.state.settings.dojah_webhook_secret, hashlib.sha256)
+    try:
+        return await signed_event(request, "x-dojah-signature", request.app.state.settings.dojah_webhook_secret, hashlib.sha256)
+    except HTTPException as exc:
+        logger.warning("Dojah webhook refused: HTTP %d", exc.status_code)
+        raise
+
+
+def ignored_dojah_event(reason: str) -> dict[str, str]:
+    logger.info("Dojah webhook ignored: %s", reason)
+    return {"status": "ignored"}
 
 
 @router.post("/webhooks/dojah")
@@ -101,37 +113,41 @@ def process_identity_verification(
 ):
     reference = event.get("reference_id")
     if not isinstance(reference, str) or len(reference) != 32:
-        return {"status": "ignored"}
+        return ignored_dojah_event("missing or invalid attempt reference")
     attempt = session.get(IdentityAttempt, reference)
-    if attempt is None or event.get("widget_id") != attempt.widget_id:
-        return {"status": "ignored"}
-    if attempt.widget_id != request.app.state.settings.dojah_sandbox_widget_id:
-        return {"status": "ignored"}
+    if attempt is None:
+        return ignored_dojah_event("attempt reference not found")
+    if event.get("widget_id") != attempt.widget_id or attempt.widget_id != request.app.state.settings.dojah_sandbox_widget_id:
+        return ignored_dojah_event("widget does not match")
     profile = lock_profile(session, attempt.owner_id)
     session.refresh(attempt)
     now = datetime.now(UTC)
     latest = current_attempt(session, attempt.owner_id)
     if attempt.status != "pending" or latest is not attempt or attempt.created_at < now - ATTEMPT_DURATION:
-        return {"status": "ignored"}
+        return ignored_dojah_event("attempt already processed, superseded, or expired")
     result = event.get("verification_status")
     if result not in ("Completed", "Failed", "Abandoned"):
-        return {"status": "ignored"}
+        return ignored_dojah_event("no recognized terminal result")
 
     steps = as_object(event.get("data"))
     country = as_object(steps.get("countries"))
     government = as_object(steps.get("government_data"))
     id_type = event.get("id_type")
-    approved = (
-        result == "Completed" and event.get("status") is True
-        and country.get("status") is True and as_object(country.get("data")).get("country") == "Nigeria"
-        and id_type in ("BVN", "NIN") and government.get("status") is True
+    country_passed = country.get("status") is True and as_object(country.get("data")).get("country") == "Nigeria"
+    identity_passed = (
+        id_type in ("BVN", "NIN") and government.get("status") is True
         and bool(as_object(as_object(government.get("data")).get(id_type.lower())))
-        and as_object(steps.get("selfie")).get("status") is True
     )
+    liveness_passed = as_object(steps.get("selfie")).get("status") is True
+    approved = result == "Completed" and event.get("status") is True and country_passed and identity_passed and liveness_passed
     attempt.status = "verified" if approved else "rejected"
     if approved:
         profile.financially_eligible = True
     session.commit()
+    logger.info(
+        "Dojah webhook saved: status=%s nigeria=%s identity=%s liveness=%s",
+        attempt.status, country_passed, identity_passed, liveness_passed,
+    )
     return {"status": "received"}
 
 
@@ -145,21 +161,27 @@ class ProvisionRequest(BaseModel):
     phone: Annotated[str, StringConstraints(pattern=r"^\+234[0-9]{10}$")]
 
 
-def salary_account_status(profile, account) -> dict:
+def salary_account_status(profile, account, *, provider="paystack") -> dict:
+    status = ("ready" if account else "not_started") if provider == "hepaid" else (
+        account.status if account else "not_started"
+    )
     return {
-        "status": account.status if account else "not_started",
+        "status": status,
+        "provider": provider,
         "financially_eligible": bool(profile and profile.financially_eligible),
         "environment": "test",
         "account": {
             "bank_name": account.bank_name, "account_name": account.account_name,
             "account_number": account.account_number, "currency": "NGN",
-        } if account and account.status == "ready" else None,
+        } if status == "ready" else None,
     }
 
 
 @router.get("/salary-account")
-def read_salary_account(user: User, session: Database):
-    return salary_account_status(session.get(Profile, user.id), session.get(SalaryAccount, user.id))
+def read_salary_account(request: Request, user: User, session: Database):
+    provider = request.app.state.settings.salary_payment_provider
+    model = HePaidSalaryAccount if provider == "hepaid" else SalaryAccount
+    return salary_account_status(session.get(Profile, user.id), session.get(model, user.id), provider=provider)
 
 
 def paystack_client(request: Request) -> Paystack:
@@ -174,6 +196,29 @@ def provision_salary_account(payload: ProvisionRequest, request: Request, user: 
     profile = session.scalar(select(Profile).where(Profile.id == user.id).with_for_update())
     if not profile or not profile.financially_eligible:
         raise HTTPException(403, "Complete identity and liveness verification to set up a salary account.")
+    settings = request.app.state.settings
+    if settings.salary_payment_provider == "hepaid":
+        existing = session.get(HePaidSalaryAccount, user.id)
+        if existing is not None:
+            return salary_account_status(profile, existing, provider="hepaid")
+        if not user.email or not user.email_confirmed:
+            raise HTTPException(403, "Confirm your Supabase email before setting up a salary account.")
+        if not settings.hepaid_secret_key or not settings.hepaid_sandbox_bvn:
+            raise HTTPException(503, "HePaid sandbox account provisioning is not configured.")
+        try:
+            details = HePaid(request.app.state.provider_client, settings).provision(
+                owner=user.id, email=user.email, name=f"{payload.first_name} {payload.last_name}",
+                bvn=settings.hepaid_sandbox_bvn.get_secret_value(),
+            )
+            saved = HePaidSalaryAccount(owner_id=user.id, **details)
+            session.add(saved)
+            session.commit()
+        except ProviderError as exc:
+            raise HTTPException(502, str(exc)) from None
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(409, "This HePaid test account is already assigned.") from None
+        return salary_account_status(profile, saved, provider="hepaid")
     account = session.get(SalaryAccount, user.id)
     if account and account.status == "ready":
         return salary_account_status(profile, account)

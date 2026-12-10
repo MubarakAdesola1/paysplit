@@ -144,4 +144,27 @@ In **Salary Setup**, a user with confirmed Supabase email and financial eligibil
 
 The webhook accepts signed test `charge.success` events for a dedicated Nigerian account. PaySplit retrieves the transaction from Paystack and matches its reference, amount in kobo, NGN currency, receiver account, and customer code before recording salary. The verified payment timestamp determines the pay-cycle month in Africa/Lagos. The Phase 3 constraint allows one confirmed credit per owner and month. Check that a second delivery returns the same credit and run. The signed event and verify response both need to include the DVA receiver account for the check to pass. [Paystack webhook signatures](https://paystack.com/docs/payments/webhooks/) · [Paystack Verify Transaction](https://paystack.com/docs/api/transaction/#verify)
 
-API history combines posted test movements and separately labeled split outcomes. Statement CSV and receipts represent posted movements. Beneficiary amounts show as **Awaiting payout integration** and remain in the posted salary balance. The provider adapters have no transfer integration.
+API history combines posted test movements and separately labeled split outcomes. Statement CSV and receipts represent posted movements. On the Paystack path, beneficiary allocations show as **Awaiting payout integration** and remain in the posted salary balance.
+
+## HePaid sandbox integration
+
+Apply `alembic upgrade head` on the intended test database before deploying this backend. Select HePaid with `SALARY_PAYMENT_PROVIDER=hepaid`. Store the following settings in backend environment variables.
+
+| Setting | Purpose |
+| --- | --- |
+| `HEPAID_SECRET_KEY` | The account's test API secret. Requests use the official HePaid sandbox origin. |
+| `HEPAID_WEBHOOK_SECRET` | The Test-mode endpoint signing secret for `https://<api-host>/api/v1/webhooks/hepaid`. |
+| `HEPAID_SANDBOX_BVN` | The documented synthetic test identity `22222222222`. PaySplit still requires verified Nigerian identity and liveness for eligibility. |
+| `HEPAID_RECIPIENT_ENCRYPTION_KEY` | A dedicated Fernet key for beneficiary routing data. Keep the same protected key across deploys so already queued payouts can be reconciled. |
+
+Register the public HTTPS webhook on the HePaid test product. Salary Setup creates or fetches the same reserved account for the signed-in eligible owner. Use sandbox details when saving a payout beneficiary, including the complete test account number and bank code. The account number stays encrypted in backend storage and the UI displays the last four digits. Existing beneficiaries can be edited to add the required payout details.
+
+For the Render assessment release, apply Alembic revision `20261210_0005` to the confirmed Supabase test database before deploying. Set `SALARY_PAYMENT_PROVIDER=hepaid` and the four HePaid settings above in the Render service environment. Register `https://paysplit-backend-txwr.onrender.com/api/v1/webhooks/hepaid` in the HePaid test product and use its signing secret in Render. After deployment, `GET /api/v1/ready` should return `200`. An unsigned `POST` to the HePaid webhook should return `401`.
+
+A signed `virtual_account.credited` event triggers a fresh HePaid transaction verification. The server matches the Test mode, NGN amount, confirmed time, provider transaction, owner-linked virtual account and product before posting the net received amount. The same reference and pay cycle cannot be applied twice. There is no hosted deposit simulation route. [Signed webhooks](https://hepaid-docs.tobee.dev/webhooks) · [Verify a transaction](https://hepaid-docs.tobee.dev/api-reference/transactions/verify-transaction)
+
+The split posts wallet allocations and sets aside each eligible beneficiary amount in a payout reserve. A durable payout row uses the same reference and provider idempotency key across all attempts. Check current status from **Run Now → View Run → Check Payout Status**. PaySplit checks HePaid before sending again and releases the reserve only on a confirmed failure or reversal. In this sandbox slice, HePaid's organization balance pays provider transfer fees. Wallet and beneficiary principal allocations use the verified net deposit amount. [HePaid transfer API](https://hepaid-docs.tobee.dev/api-reference/transfers/create-transfer)
+
+### ZeptoMail check
+
+TLS on the documented SMTP server succeeds. The supplied Mail Agent credentials return SMTP AUTH `535`, before a sender or recipient is submitted. In ZeptoMail, open the intended **Mail Agent → SMTP/API → SMTP** and provision or copy its current SMTP username and password for a new authentication test. Verify the sender domain and target a test inbox when checking delivery. PaySplit has no verified completed-split or failed-transfer email delivery. [ZeptoMail setup](https://www.zoho.com/cpaas/articles/smtp-configuration.html)

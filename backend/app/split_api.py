@@ -2,14 +2,16 @@ from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .allocation import allocate
 from .api import Category, Database, Name, User, ensure_profile
+from .hepaid import seal_destination
 from .models import BASIS_POINTS, MAX_TARGET_KOBO, Beneficiary, Profile, SplitRule, Wallet
+from .paystack import ProviderError
 
 router = APIRouter(prefix="/api/v1", tags=["beneficiaries and splits"])
 AccountNumber = Annotated[str, StringConstraints(pattern=r"^[0-9]{10}$")]
@@ -28,10 +30,12 @@ class BeneficiaryWrite(BaseModel):
 
 class BeneficiaryCreate(BeneficiaryWrite):
     account_number: AccountNumber
+    bank_code: Annotated[str, StringConstraints(pattern=r"^[0-9]{3,8}$")] | None = None
 
 
 class BeneficiaryUpdate(BeneficiaryWrite):
     account_number: AccountNumber | None = None
+    bank_code: Annotated[str, StringConstraints(pattern=r"^[0-9]{3,8}$")] | None = None
 
 
 class BeneficiaryRead(BeneficiaryWrite):
@@ -39,6 +43,7 @@ class BeneficiaryRead(BeneficiaryWrite):
 
     id: UUID
     account_last_four: str
+    payout_ready: bool
     created_at: datetime
 
 
@@ -119,11 +124,12 @@ def list_beneficiaries(user: User, session: Database):
 
 
 @router.post("/beneficiaries", response_model=BeneficiaryRead, status_code=201)
-def create_beneficiary(payload: BeneficiaryCreate, user: User, session: Database):
+def create_beneficiary(payload: BeneficiaryCreate, request: Request, user: User, session: Database):
     ensure_profile(session, user.id)
     record = Beneficiary(
         owner_id=user.id, account_last_four=payload.account_number[-4:],
-        **payload.model_dump(exclude={"account_number"}),
+        payout_destination=encrypted_recipient(request, payload),
+        **payload.model_dump(exclude={"account_number", "bank_code"}),
     )
     session.add(record)
     session.commit()
@@ -137,14 +143,31 @@ def read_beneficiary(record_id: UUID, user: User, session: Database):
 
 
 @router.put("/beneficiaries/{record_id}", response_model=BeneficiaryRead)
-def update_beneficiary(record_id: UUID, payload: BeneficiaryUpdate, user: User, session: Database):
+def update_beneficiary(record_id: UUID, payload: BeneficiaryUpdate, request: Request, user: User, session: Database):
     record = owned_record(session, Beneficiary, record_id, user.id, "Beneficiary")
-    for key, value in payload.model_dump(exclude={"account_number"}).items():
+    destination = encrypted_recipient(request, payload)
+    if payload.account_number is not None or record.name != payload.name or record.bank_name != payload.bank_name:
+        record.payout_destination = destination
+    for key, value in payload.model_dump(exclude={"account_number", "bank_code"}).items():
         setattr(record, key, value)
     if payload.account_number is not None:
         record.account_last_four = payload.account_number[-4:]
     session.commit()
     return record
+
+
+def encrypted_recipient(request: Request, payload: BeneficiaryCreate | BeneficiaryUpdate) -> bytes | None:
+    if payload.bank_code is None:
+        return None
+    if not payload.account_number:
+        raise HTTPException(422, "Enter the complete test account number with its bank code.")
+    settings = request.app.state.settings
+    if settings.salary_payment_provider != "hepaid":
+        raise HTTPException(409, "HePaid payout details require the HePaid sandbox.")
+    try:
+        return seal_destination(settings, payload.account_number, payload.bank_code, payload.name)
+    except ProviderError as exc:
+        raise HTTPException(503, str(exc)) from None
 
 
 @router.get("/split-rules", response_model=list[RuleRead])
