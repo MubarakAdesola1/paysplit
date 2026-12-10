@@ -42,13 +42,13 @@ function DemoVerification() {
     if (step === 1 && challenge) setChallenge(false)
     else { setStep(step - 1); setChallenge(false) }
   }
-  return <div className="page"><PageTitle title="Complete KYC"/><p className="crumb"><Link to="/">Dashboard</Link> / Onboarding</p>
+  return <div className="page"><PageTitle title="Complete KYC"/><p className="crumb"><Link to="/dashboard">Dashboard</Link> / Onboarding</p>
     <div className="panel verification">
       <aside className="verification-steps"><Fingerprint size={42}/><ol>{verificationSteps.map((label, index) => <li key={label} aria-current={index === step && !done ? 'step' : undefined}><span>{index < step || done ? '✓' : index + 1}</span>{label}</li>)}</ol><p>Use the provided demo identity to preview verification.</p></aside>
-      <div><div className="between panel-heading">{step > 0 && !done ? <button className="link-button" onClick={previous}><ArrowLeft size={16}/> Previous</button> : <Link to="/settings">Profile &amp; Settings</Link>}<Link to="/">Skip step <Next/></Link></div>
+      <div><div className="between panel-heading">{step > 0 && !done ? <button className="link-button" onClick={previous}><ArrowLeft size={16}/> Previous</button> : <Link to="/settings">Profile &amp; Settings</Link>}<Link to="/dashboard">Skip step <Next/></Link></div>
         <form className="form-panel verification-form" onSubmit={advance}>
           <h2>{done ? 'Demo verification complete' : ['Profile Basics', (challenge ? 'Verify BVN' : 'Select Verification Region'), 'Biometric Liveness Verification'][step]}</h2>
-          {done ? <><Status>Verified</Status><p>Simulated split runs are now available.</p><div className="actions"><Link className="button" to="/">Back to Dashboard</Link><Link className="button primary" to="/setup">Continue to Setup Checklist</Link></div></> :
+          {done ? <><Status>Verified</Status><p>Simulated split runs are now available.</p><div className="actions"><Link className="button" to="/dashboard">Back to Dashboard</Link><Link className="button primary" to="/setup">Continue to Setup Checklist</Link></div></> :
             <><p className="muted">Simulated verification with fictional data.</p>
               {step === 0 && <><label>Country<select value={region} onChange={event => { setRegion(event.target.value); setMethod(event.target.value === 'Nigeria' ? 'Nigeria Identity' : 'International ID') }}><option>Nigeria</option><option>International</option></select></label><label>Sample Mobile Phone Number<input readOnly value="+234 ••• ••• 0184"/></label></>}
               {step === 1 && !challenge && <><fieldset><legend>Select identity verification method</legend><div className="actions">{['Nigeria Identity', 'International ID'].map(value => <label className="radio-card" key={value}><input type="radio" name="identity" value={value} checked={method === value} onChange={() => setMethod(value)}/>{value}</label>)}</div></fieldset><label>Sample Identity Reference<input value={method === 'Nigeria Identity' ? 'DEMO-NG-ID' : 'DEMO-PASSPORT'} readOnly/></label>{method === 'International ID' && <p className="muted">The demo passport sample is ready to submit.</p>}</>}
@@ -92,7 +92,7 @@ export function Settings() {
   const demoAccount = state.salaryAccount ?? account
   const income = salaryInfo(state)
   const wallets = state.destinations.filter(item => item.type === 'wallet')
-  return <div className="page"><PageTitle title="Profile & Settings"/><p className="crumb"><Link to="/">Dashboard</Link> / Profile &amp; Settings</p>
+  return <div className="page"><PageTitle title="Profile & Settings"/><p className="crumb"><Link to="/dashboard">Dashboard</Link> / Profile &amp; Settings</p>
     <div className="panel settings-grid">
       <aside><section className="settings-section pale"><div className="actions"><CircleUserRound size={36}/>
         {walletApiMode ? <div><h2>Profile Verification</h2>{verification.items && <Status>{verification.items.financially_eligible ? 'Verified' : 'Unverified'}</Status>}</div> :

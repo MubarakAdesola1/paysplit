@@ -27,7 +27,7 @@ function configureAuth() {
     return { client: null, error: 'Wallet API mode requires VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.' }
   }
   try {
-    return { client: createClient(supabaseUrl, publishableKey), error: '' }
+    return { client: createClient(supabaseUrl, publishableKey, { auth: { detectSessionInUrl: false } }), error: '' }
   } catch {
     return { client: null, error: 'The Supabase settings for wallet API mode are invalid.' }
   }

@@ -34,7 +34,7 @@ export function Rules({ apiResult } = {}) {
   if (walletApiMode) {
     const workspace = remote.items
     return <div className="page"><PageTitle title="Split Rules"><Link className="button" to="/rules/run">Preview Split</Link><Link className="button" to="/rules/execute"><Play size={16}/> Run Now</Link><Link className="button primary" to="/rules/new"><Plus size={17}/> Add Split Rule</Link></PageTitle>
-      <p className="crumb"><Link to="/">Dashboard</Link> / Split Rules</p>
+      <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Split Rules</p>
       <section className="panel"><div className="allocation-overview"><h2>Salary Split Estimate</h2><p>Preview an example salary with saved rules, or run eligible active rules against a confirmed salary credit.</p></div>
         <div className="between panel-heading"><h2>All Salary Rules</h2><label className="search"><Search size={17}/><span className="sr-only">Search split rules</span><input type="search" placeholder="Search" value={query} onChange={event => setQuery(event.target.value)}/></label></div>
         {workspace ? <RulesTable rules={workspace.rules.filter(rule => rule.name.toLowerCase().includes(query.trim().toLowerCase()))} destinations={workspace.destinations}/> : <ApiCollectionStatus result={remote} label="split rules"/>}
@@ -46,7 +46,7 @@ export function Rules({ apiResult } = {}) {
   const matches = [...state.rules].sort((a, b) => a.priority - b.priority).filter(rule => rule.name.toLowerCase().includes(query.trim().toLowerCase()) && (filter === 'All' || rule.active === (filter === 'Active')))
   const toggle = id => update(previous => ({ ...previous, rules: previous.rules.map(rule => rule.id === id ? { ...rule, active: !rule.active } : rule) }))
   return <div className="page"><PageTitle title="Split Rules"><Link className="button" to="/rules/run"><Play size={16}/> Run Now</Link><Link className="button primary" to="/rules/new"><Plus size={17}/> Add Split Rule</Link></PageTitle>
-    <p className="crumb"><Link to="/">Dashboard</Link> / Split Rules</p>
+    <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Split Rules</p>
     <section className="panel"><div className="allocation-overview"><div className="between"><div><small>Monthly Salary Estimate</small><strong className="amount">{money(salary)}</strong></div><div><small>Total Allocated</small><strong>{money(total)}</strong></div><div><small>Current Amount Remaining</small><strong className={total <= salary ? 'green' : 'error'}>{money(salary - total)}</strong></div></div>
       <p>Allocated Progress ({Math.round(salary ? total / salary * 100 : 0)}% of Salary)</p><div className="allocation-bar" aria-hidden="true">{plan.map((rule, index) => <span key={rule.id} style={{ width: ruleAmount(rule, salary) / Math.max(total, salary, 1) * 100 + '%', background: palette[index % palette.length] }}/>)}</div>
       <div className="actions allocation-legend">{plan.map((rule, index) => <span key={rule.id}><i style={{ background: palette[index % palette.length] }}/>{rule.name} · {money(ruleAmount(rule, salary))}</span>)}</div>

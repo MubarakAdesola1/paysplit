@@ -63,7 +63,7 @@ export function Transactions({ remote: inherited } = {}) {
   const rows = walletApiMode ? remote.items : state.ledger
   const download = () => exportLedger(walletApiMode ? rows.filter(row => row.posted) : rows, walletApiMode)
   return <div className="page transactions-page"><PageTitle title="Transactions">{rows && <button className="primary desktop-ledger-export" onClick={download}><ArrowDownToLine size={16}/> Export Statement CSV</button>}</PageTitle>
-    <p className="crumb"><Link to="/">Dashboard</Link> / Transactions</p>
+    <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Transactions</p>
     {walletApiMode && <p className="muted">The test statement includes posted movements. Beneficiary outcomes appear in split history while they await payout integration.</p>}
     {rows ? <Ledger title="Transactions & Splits History" rows={rows} focusSearch={params.has('search')} mobileExport={download} testLedger={walletApiMode}/> :
       <ApiCollectionStatus result={remote} label="transaction history"/>}

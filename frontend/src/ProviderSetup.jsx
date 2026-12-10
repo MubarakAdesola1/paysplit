@@ -130,7 +130,7 @@ export function ApiSalarySetup({ onReady }) {
       setOrdering(false)
     }
   }
-  return <Dialog title="Salary Account Setup" className="setup-dialog" onClose={() => navigate('/')}>
+  return <Dialog title="Salary Account Setup" className="setup-dialog" onClose={() => navigate('/dashboard')}>
     <p className="actions"><Landmark size={20}/> {status?.provider === 'hepaid' ? 'HePaid' : status ? 'Paystack' : 'Payment provider'} test environment</p>
     <p className="muted">{status?.provider === 'hepaid' ? 'Use the Monnify Bank Simulator for a test deposit.' :
       status ? 'Use the Paystack demo bank to send a test deposit to this account.' : 'Salary credits require provider confirmation.'}</p>

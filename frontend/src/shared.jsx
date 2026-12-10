@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import { ArrowDownUp, Bell, ChevronRight, CircleUserRound, GitFork, LayoutGrid, Search, Wallet, X } from 'lucide-react'
 import { dateLabel, demoStore, money } from './demo.js'
-import { listTransactionHistory, walletApiMode } from './walletApi.js'
+import { listTransactionHistory, walletApiMode, walletAuth } from './walletApi.js'
 import { useApiCollection } from './useApiWallets.js'
 import { VerificationProvider } from './VerificationState.jsx'
 
@@ -13,6 +13,22 @@ export function DemoProvider({ children }) {
   return <DemoContext.Provider value={{ state, update }}>{children}</DemoContext.Provider>
 }
 export const useDemo = () => useContext(DemoContext)
+const SessionContext = createContext(null)
+export function SessionProvider({ children }) {
+  const { state } = useDemo()
+  const [session, setSession] = useState(null)
+  const [loading, setLoading] = useState(Boolean(walletAuth))
+  useEffect(() => {
+    if (!walletAuth) return
+    const { data: { subscription } } = walletAuth.auth.onAuthStateChange((event, current) => {
+      setSession(current)
+      setLoading(false)
+    })
+    return () => subscription.unsubscribe()
+  }, [])
+  return <SessionContext.Provider value={{ loading, signedIn: walletApiMode ? Boolean(session) : state.signedIn }}>{children}</SessionContext.Provider>
+}
+export const useCustomerSession = () => useContext(SessionContext)
 export const Brand = ({ to = '/' }) => <Link className="brand" to={to}><span className="brand-mark" aria-hidden="true" />Paysplit</Link>
 export const Status = ({ children }) => <span className={'status ' + String(children).toLowerCase().replaceAll(' ', '-')}>{children}</span>
 export const Empty = ({ title = 'Nothing to show yet', children }) => <div className="empty"><strong>{title}</strong><p>{children}</p></div>
@@ -40,7 +56,7 @@ export function PageTitle({ title, children, description }) {
   return <div className="page-title between"><div><h1>{title}</h1>{description && <p className="muted">{description}</p>}</div><div className="actions">{children}</div></div>
 }
 const navigation = [
-  ['/', 'Dashboard', LayoutGrid], ['/transactions', 'Transactions', ArrowDownUp],
+  ['/dashboard', 'Dashboard', LayoutGrid], ['/transactions', 'Transactions', ArrowDownUp],
   ['/destinations', 'Destination', Wallet], ['/rules', 'Split Rules', GitFork]
 ]
 export function CustomerLayout() {
@@ -50,8 +66,8 @@ export function CustomerLayout() {
   const recent = walletApiMode ? activity.items ?? [] : state.ledger
   return <>
     <a className="skip" href="#content">Skip to content</a>
-    <header className="topbar customer-topbar"><Brand/>
-      <nav aria-label="Main navigation">{navigation.map(([path, label, Icon]) => <NavLink key={path} to={path} end={path === '/'}><Icon size={20}/><span className="desktop-nav-label">{label}</span><span className="mobile-nav-label">{{ '/': 'Home', '/transactions': 'History', '/destinations': 'Wallet', '/rules': 'Split Rules' }[path]}</span></NavLink>)}</nav>
+    <header className="topbar customer-topbar"><Brand to="/dashboard"/>
+      <nav aria-label="Main navigation">{navigation.map(([path, label, Icon]) => <NavLink key={path} to={path} end={path === '/dashboard'}><Icon size={20}/><span className="desktop-nav-label">{label}</span><span className="mobile-nav-label">{{ '/dashboard': 'Home', '/transactions': 'History', '/destinations': 'Wallet', '/rules': 'Split Rules' }[path]}</span></NavLink>)}</nav>
       <div className="actions">
         <Link className="icon-button search-shortcut" to="/transactions?search=1" aria-label="Search transactions"><Search size={20}/></Link>
         <button className="icon-button" onClick={() => setNotifications(true)} aria-label="Notifications"><Bell size={19}/></button>

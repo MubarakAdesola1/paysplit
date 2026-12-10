@@ -34,7 +34,7 @@ function DemoSalarySetup() {
     ...(beneficiary.name.trim() && beneficiary.accountId ? [{ ...beneficiary, id: 'setup-beneficiary', type: 'beneficiary' }] : [])
   ]
   const options = [...state.destinations, ...staged]
-  const close = () => navigate('/')
+  const close = () => navigate('/dashboard')
   const go = next => { setError(''); setStep(next) }
   const field = (record, setter, key) => ({ value: record[key], onChange: event => setter({ ...record, [key]: event.target.value }) })
   function finish(includeRule) {
@@ -78,7 +78,7 @@ function DemoSalarySetup() {
         <p className="muted">Salary estimate {money(Number(income.amount))}</p></> : <p>Add a wallet or beneficiary to configure a rule.</p>)}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions form-actions setup-actions">
-        {step ? <button type="button" onClick={() => go(step - 1)}>Go Back</button> : <Link className="button" to="/">Cancel</Link>}
+        {step ? <button type="button" onClick={() => go(step - 1)}>Go Back</button> : <Link className="button" to="/dashboard">Cancel</Link>}
         {step > 0 && <button type="button" className="setup-skip link-button" onClick={() => {
           if (step === 2) setWallet(emptyDestination)
           if (step === 3) setBeneficiary(emptyDestination)

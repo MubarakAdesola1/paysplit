@@ -11,7 +11,7 @@ npm run preview
 
 Vite prints the local address for development and preview. For static hosting, configure a history fallback to `index.html` so React Router can resolve direct links such as `/admin/users`.
 
-The dashboard opens with a verified sample customer. Use `/signup` to try the unverified flow, `/signin` to resume the local demo, or `/admin` for the separate admin area. The sample salary cycle starts at ₦600,000. Four active rules allocate ₦60,000, ₦100,000, ₦50,000, and ₦200,000, leaving ₦190,000 after a demo run.
+The homepage is at `/`. In demo mode, `/dashboard` opens the verified sample customer. Use `/signup` to try the unverified demo flow, `/signin` to resume the local demo, or `/admin` for the separate admin area. The sample salary cycle starts at ₦600,000. Four active rules allocate ₦60,000, ₦100,000, ₦50,000, and ₦200,000, leaving ₦190,000 after a demo run.
 
 ## Data and API integration
 
@@ -28,7 +28,7 @@ The linked User Flow section is on **Web App design**. Its desktop sections cove
 - At tablet widths, the desktop navigation moves onto its own row, dashboard summary cards use two columns, tables scroll inside their panels, and forms stay within the viewport. No dedicated tablet web frame appeared in the live inventory.
 - The live Figma connection returned the page hierarchy and detailed renders for the landing, mobile sign-in, desktop signup, verification code, and welcome. The Starter plan limit blocked the remaining detailed renders. The supplied desktop SVG/PNG exports supplied reference views for the dashboard, setup, verification, destinations, rules, transactions, profile, analytics, and admin. The Figma landing artwork returned empty downloads, so the landing uses an HTML/CSS app preview. Exact visual matching remains unverified for the mobile frames that only returned metadata and the unexported admin login, receipt panel, and other unexported dialog variants.
 
-Public entry is available at `/landing`. The app still opens a ready-to-use sample customer at `/` on first launch. The email and identity challenges both use the displayed demo code. The admin demo has its own sign-in at `/admin/signin`. Admin and customer sign-in state is local to the browser.
+The landing page is available at `/` and `/landing`. Demo email and identity challenges use the displayed demo codes. The admin demo has its own sign-in at `/admin/signin`. In API mode, customer routes wait for Supabase to restore the session before redirecting signed-out visitors to `/signin`.
 
 ## Phase 1 wallet API
 
@@ -42,5 +42,20 @@ In API mode, use **Destinations → Beneficiary** to manage fictional, masked be
 
 1. Import the repository with `frontend` as **Root Directory** and **Vite** as the framework preset. Use `npm ci` to install, `npm run build` to build, and `dist` as the output directory. `vercel.json` serves the React app on direct visits to nested routes.
 2. Set the Production build variable `VITE_API_BASE_URL=https://paysplit-backend-txwr.onrender.com/api/v1`. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` for the same hosted test project as the Render backend. Keep HePaid and Dojah secrets in the backend environment.
-3. Add the exact production Vercel origin to Render's `FRONTEND_ORIGINS` and preserve any other approved origins. In Supabase under **Authentication → URL Configuration**, set **Site URL** to the canonical frontend URL and allow the exact deployed return URLs used by the project. Retain existing approved redirect URLs.
+3. Add `https://frontend-delta-orcin-82.vercel.app` to Render's `FRONTEND_ORIGINS` and preserve any other approved origins. Configure the Supabase email confirmation URLs below.
 4. Open `/signin` directly and sign in with a confirmed, Dojah-eligible test user. In **Salary Setup**, provision a test account, refresh, and confirm the same account appears. Open **Transactions** and verify the signed-in user's history or empty state. In a separate session with a confirmed unverified user, verify Salary Setup is gated and the provisioning API returns `403`.
+
+### Signup and email confirmation
+
+In the hosted Supabase project, open **Authentication → URL Configuration** and set these values. Preserve existing redirect URLs that the project still needs.
+
+| Setting | Exact URL |
+| --- | --- |
+| Site URL | `https://frontend-delta-orcin-82.vercel.app` |
+| Redirect URL | `https://frontend-delta-orcin-82.vercel.app/auth/confirm` |
+| Optional local Vite redirect URL | `http://localhost:5173/auth/confirm` |
+| Optional local loopback redirect URL | `http://127.0.0.1:5173/auth/confirm` |
+
+Enable email signup and **Confirm email** in **Authentication → Sign In / Providers → Email**. In the **Confirm signup** email template, use `{{ .ConfirmationURL }}` as the link target. Supabase verifies the link before redirecting to PaySplit. Signup and resend supply the exact callback URL for the current origin. Invalid or expired links offer a new confirmation email and a sign-in link. [Supabase redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls) · [Supabase email templates](https://supabase.com/docs/guides/auth/auth-email-templates)
+
+For public signup email, enable **Authentication → SMTP Settings → Custom SMTP**. Use the regional SMTP host, port `587` with STARTTLS, and current SMTP username and password from the intended **ZeptoMail Mail Agent → SMTP/API → SMTP**, plus a From address on a verified domain. Enter the credentials only in Supabase's SMTP settings. Disable link tracking for confirmation emails. The prior ZeptoMail check reached TLS and failed at SMTP AUTH with `535`. Supabase's default sender is limited to project team addresses. Verify public delivery with a fresh test inbox outside the project team, open the link, and confirm that PaySplit shows **Email confirmed**. [Supabase custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) · [ZeptoMail SMTP setup](https://www.zoho.com/cpaas/articles/smtp-configuration.html)

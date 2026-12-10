@@ -167,7 +167,7 @@ export function Analytics() {
   const wallets = state.destinations.filter(item => item.type === 'wallet' && item.target)
   const targetProgress = wallets.length ? Math.round(wallets.reduce((total, item) => total + Math.min(1, walletBalance(state, item.id) / item.target), 0) / wallets.length * 100) : 0
   return <div className="page analytics-page"><PageTitle title="Analytics"><button onClick={() => exportLedger(state.ledger)}>Export <Upload size={17}/></button></PageTitle>
-    <p className="crumb"><Link to="/">Dashboard</Link> / Analytics</p>
+    <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Analytics</p>
     <div className="admin-metrics">{[
       ['Total Confirmed Inflow', money(salaryEstimate(state)), 'Demo salary estimate'],
       ['Total Funds Distributed', money(completed), 'Successful demo allocations'],

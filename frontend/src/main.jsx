@@ -2,30 +2,41 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useEffect } from 'react'
 import { AccountSettings, Settings, Verification } from './Account.jsx'
-import { Auth, Landing, Welcome } from './Auth.jsx'
+import { Auth, CheckEmail, ConfirmEmail, Landing, Welcome } from './Auth.jsx'
 import { AdminLayout, AdminOverview, AdminSettings, AdminUser, AdminUsers } from './Admin.jsx'
 import { Analytics, Dashboard } from './Dashboard.jsx'
 import { DestinationDetail, DestinationForm, Destinations } from './Destinations.jsx'
 import { ApiRunNow, RuleDetail, RuleForm, Rules, RunSplit } from './Rules.jsx'
-import { CustomerLayout, DemoProvider, Empty, useDemo } from './shared.jsx'
+import { CustomerLayout, DemoProvider, Empty, SessionProvider, useCustomerSession, useDemo } from './shared.jsx'
 import { TransactionDetail, Transactions } from './Transactions.jsx'
 import '@fontsource-variable/inter/wght.css'
 import './styles.css'
+
+function RequireCustomer() {
+  const { loading, signedIn } = useCustomerSession()
+  const { pathname, search, hash } = useLocation()
+  if (loading) return <main className="page"><p role="status">Checking your session…</p></main>
+  if (!signedIn) return <Navigate to="/signin" state={{ next: pathname + search + hash }} replace/>
+  return <CustomerLayout/>
+}
 
 function App() {
   const { state } = useDemo()
   const { pathname } = useLocation()
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
   return <Routes>
+    <Route path="/" element={<Landing/>}/>
     <Route path="/signin" element={<Auth key="signin"/>}/>
     <Route path="/landing" element={<Landing/>}/>
     <Route path="/signup" element={<Auth key="signup" stage="signup"/>}/>
+    <Route path="/check-email" element={<CheckEmail/>}/>
+    <Route path="/auth/confirm" element={<ConfirmEmail/>}/>
     <Route path="/verify-email" element={<Auth key="verify" stage="verify"/>}/>
     <Route path="/forgot-password" element={<Auth key="forgot" stage="forgot"/>}/>
     <Route path="/reset-password" element={<Auth key="reset" stage="reset"/>}/>
     <Route path="/admin/signin" element={<Auth key="admin" stage="admin"/>}/>
-    <Route element={state.signedIn ? <CustomerLayout/> : <Navigate to="/signin" replace/>}>
-      <Route index element={<Dashboard/>}/>
+    <Route element={<RequireCustomer/>}>
+      <Route path="/dashboard" element={<Dashboard/>}/>
       <Route path="/setup" element={<Dashboard setup/>}/>
       <Route path="/welcome" element={<Welcome/>}/>
       <Route path="/analytics" element={<Analytics/>}/>
@@ -53,7 +64,7 @@ function App() {
       <Route path="users/:id" element={<AdminUser key={pathname}/>}/>
       <Route path="settings" element={<AdminSettings/>}/>
     </Route>
-    <Route path="*" element={<main className="page"><Empty title="Page unavailable"><Link to="/">Go to Dashboard</Link></Empty></main>}/>
+    <Route path="*" element={<main className="page"><Empty title="Page unavailable"><Link to="/">Go to homepage</Link></Empty></main>}/>
   </Routes>
 }
-createRoot(document.getElementById('root')).render(<BrowserRouter><DemoProvider><App/></DemoProvider></BrowserRouter>)
+createRoot(document.getElementById('root')).render(<BrowserRouter><DemoProvider><SessionProvider><App/></SessionProvider></DemoProvider></BrowserRouter>)
