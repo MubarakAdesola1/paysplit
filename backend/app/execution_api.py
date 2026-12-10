@@ -1,0 +1,109 @@
+from datetime import date, datetime
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, field_validator
+from sqlalchemy import select
+from sqlalchemy.orm import aliased
+
+from .api import Database, User
+from .ledger import ExecutionError, execute_split
+from .ledger_models import LedgerMovement, SalaryCredit, SplitOutcome, SplitRun
+
+router = APIRouter(prefix="/api/v1", tags=["salary and split runs"])
+
+
+class SalaryRead(BaseModel):
+    pay_cycle: date
+    salary_kobo: int
+    posted_at: datetime
+    reversed: bool
+    run_id: UUID | None
+
+
+class RunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pay_cycle: date
+
+    @field_validator("pay_cycle")
+    @classmethod
+    def validate_cycle(cls, value: date) -> date:
+        if value.day != 1:
+            raise ValueError("Use the first day of the pay-cycle month.")
+        return value
+
+
+class OutcomeRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    rule_id: UUID
+    rule_name: str
+    destination_type: Literal["wallet", "beneficiary"]
+    destination_id: UUID
+    priority: int
+    requested_kobo: int
+    allocated_kobo: int
+    status: Literal["wallet_posted", "beneficiary_simulated", "skipped"]
+    skip_reason: str | None
+    movement_id: UUID | None
+
+
+class RunRead(BaseModel):
+    id: UUID
+    pay_cycle: date
+    trigger: Literal["automatic", "manual"]
+    salary_kobo: int
+    allocated_kobo: int
+    wallet_allocated_kobo: int
+    simulated_beneficiary_kobo: int
+    remaining_kobo: int
+    outcomes: list[OutcomeRead]
+
+
+def read_run(session: Database, run: SplitRun) -> RunRead:
+    credit = session.get_one(SalaryCredit, run.salary_credit_id)
+    rows = session.scalars(select(SplitOutcome).where(
+        SplitOutcome.run_id == run.id, SplitOutcome.owner_id == run.owner_id,
+    ).order_by(SplitOutcome.position))
+    return RunRead(
+        id=run.id, pay_cycle=credit.pay_cycle, trigger=run.trigger, salary_kobo=run.salary_kobo,
+        allocated_kobo=run.wallet_allocated_kobo + run.simulated_beneficiary_kobo,
+        wallet_allocated_kobo=run.wallet_allocated_kobo, simulated_beneficiary_kobo=run.simulated_beneficiary_kobo,
+        remaining_kobo=run.remaining_kobo, outcomes=[OutcomeRead.model_validate(row) for row in rows],
+    )
+
+
+@router.get("/salary-credits", response_model=list[SalaryRead])
+def list_salary_credits(user: User, session: Database):
+    reversal = aliased(LedgerMovement)
+    query = (
+        select(SalaryCredit.pay_cycle, LedgerMovement.amount_kobo, LedgerMovement.posted_at, reversal.id, SplitRun.id)
+        .join(LedgerMovement, LedgerMovement.id == SalaryCredit.movement_id)
+        .outerjoin(reversal, reversal.reversal_of_id == LedgerMovement.id)
+        .outerjoin(SplitRun, SplitRun.salary_credit_id == SalaryCredit.id)
+        .where(SalaryCredit.owner_id == user.id)
+        .order_by(SalaryCredit.pay_cycle.desc())
+    )
+    return [
+        SalaryRead(pay_cycle=cycle, salary_kobo=amount, posted_at=posted_at, reversed=reversal_id is not None, run_id=run_id)
+        for cycle, amount, posted_at, reversal_id, run_id in session.execute(query)
+    ]
+
+
+@router.post("/split-runs", response_model=RunRead)
+def run_now(payload: RunRequest, user: User, session: Database):
+    try:
+        run = execute_split(session, user.id, payload.pay_cycle)
+        response = read_run(session, run)
+        session.commit()
+        return response
+    except ExecutionError as error:
+        raise HTTPException(status_code=error.status, detail=str(error)) from error
+
+
+@router.get("/split-runs/{run_id}", response_model=RunRead)
+def get_run(run_id: UUID, user: User, session: Database):
+    run = session.scalar(select(SplitRun).where(SplitRun.id == run_id, SplitRun.owner_id == user.id))
+    if run is None:
+        raise HTTPException(status_code=404, detail="Split run not found.")
+    return read_run(session, run)

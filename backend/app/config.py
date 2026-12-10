@@ -1,0 +1,84 @@
+import json
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from pydantic import AnyHttpUrl, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from sqlalchemy.engine import make_url
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=Path(__file__).resolve().parents[1] / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
+
+    app_env: Literal["development", "production"] = "development"
+    database_url: SecretStr | None = None
+    frontend_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
+    supabase_url: AnyHttpUrl | None = None
+    supabase_publishable_key: SecretStr | None = None
+    dojah_sandbox_app_id: str | None = None
+    dojah_sandbox_public_key: str | None = None
+    dojah_sandbox_widget_id: str | None = None
+    dojah_webhook_secret: SecretStr | None = None
+    paystack_test_secret_key: SecretStr | None = None
+
+    @field_validator("dojah_sandbox_app_id", "dojah_sandbox_public_key", "dojah_sandbox_widget_id", "dojah_webhook_secret", mode="before")
+    @classmethod
+    def normalize_dojah_setting(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @field_validator("paystack_test_secret_key")
+    @classmethod
+    def validate_paystack_test_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value and not value.get_secret_value().startswith("sk_test_"):
+            raise ValueError("PAYSTACK_TEST_SECRET_KEY must be a Paystack test secret key")
+        return value
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return value
+        raw = value.get_secret_value()
+        url = make_url(raw.replace("postgres://", "postgresql://", 1) if raw.startswith("postgres://") else raw)
+        if url.drivername not in {"postgresql", "postgresql+psycopg"}:
+            raise ValueError("DATABASE_URL must use PostgreSQL with psycopg")
+        return SecretStr(url.set(drivername="postgresql+psycopg").render_as_string(hide_password=False))
+
+    @field_validator("frontend_origins", mode="before")
+    @classmethod
+    def validate_origins(cls, values: str | list[str]) -> list[str]:
+        if isinstance(values, str):
+            raw = values.strip()
+            values = json.loads(raw) if raw.startswith("[") else raw.split(",") if raw else []
+        if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+            raise ValueError("FRONTEND_ORIGINS must contain exact HTTP or HTTPS origins")
+        origins = []
+        for value in values:
+            origin = urlsplit(value.strip())
+            if (
+                origin.scheme not in {"http", "https"}
+                or not origin.hostname
+                or origin.username is not None
+                or origin.path not in {"", "/"}
+                or origin.query
+                or origin.fragment
+                or "*" in value
+            ):
+                raise ValueError("FRONTEND_ORIGINS must contain exact HTTP or HTTPS origins")
+            origins.append(f"{origin.scheme}://{origin.netloc}")
+        return origins
+
+    @field_validator("supabase_url")
+    @classmethod
+    def validate_supabase_url(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
+        if value is not None and (
+            value.path not in {None, "", "/"} or value.query or value.fragment or value.username
+        ):
+            raise ValueError("SUPABASE_URL must be the Supabase project root URL")
+        return value

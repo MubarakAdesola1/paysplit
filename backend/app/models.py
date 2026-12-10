@@ -1,0 +1,95 @@
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Identity, MetaData, SmallInteger, String, UniqueConstraint, Uuid, func, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+SCHEMA = "paysplit"
+MAX_TARGET_KOBO = 100_000_000_000
+BASIS_POINTS = 10_000
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(schema=SCHEMA)
+
+
+class Profile(Base):
+    __tablename__ = "profiles"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    financially_eligible: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Wallet(Base):
+    __tablename__ = "wallets"
+    __table_args__ = (
+        CheckConstraint("length(btrim(name)) BETWEEN 1 AND 45", name="wallet_name_length"),
+        UniqueConstraint("owner_id", "id", name="wallet_owner_id_key"),
+        CheckConstraint("currency = 'NGN'", name="wallet_currency"),
+        CheckConstraint(f"target_kobo BETWEEN 1 AND {MAX_TARGET_KOBO}", name="wallet_target_range"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    owner_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("paysplit.profiles.id"), index=True)
+    name: Mapped[str] = mapped_column(String(45))
+    category: Mapped[str] = mapped_column(String(16))
+    target_kobo: Mapped[int | None] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3), server_default=text("'NGN'"))
+    color: Mapped[str | None] = mapped_column(String(10))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Beneficiary(Base):
+    __tablename__ = "beneficiaries"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "id", name="beneficiary_owner_id_key"),
+        CheckConstraint("account_last_four ~ '^[0-9]{4}$'", name="beneficiary_last_four"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    owner_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("paysplit.profiles.id"))
+    name: Mapped[str] = mapped_column(String(45))
+    category: Mapped[str] = mapped_column(String(16))
+    bank_name: Mapped[str] = mapped_column(String(60))
+    account_last_four: Mapped[str] = mapped_column(String(4))
+    narration: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SplitRule(Base):
+    __tablename__ = "split_rules"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "wallet_id"], ["paysplit.wallets.owner_id", "paysplit.wallets.id"],
+            name="split_rule_owned_wallet_fk",
+        ),
+        ForeignKeyConstraint(
+            ["owner_id", "beneficiary_id"], ["paysplit.beneficiaries.owner_id", "paysplit.beneficiaries.id"],
+            name="split_rule_owned_beneficiary_fk",
+        ),
+        UniqueConstraint("wallet_id", name="split_rule_one_per_wallet"),
+        UniqueConstraint("beneficiary_id", name="split_rule_one_per_beneficiary"),
+        CheckConstraint(
+            "(wallet_id IS NULL) <> (beneficiary_id IS NULL)", name="split_rule_one_destination",
+        ),
+        CheckConstraint("priority BETWEEN 1 AND 10", name="split_rule_priority"),
+        CheckConstraint(
+            f"(fixed_kobo IS NOT NULL AND fixed_kobo BETWEEN 1 AND {MAX_TARGET_KOBO} AND percentage_bps IS NULL) OR "
+            f"(fixed_kobo IS NULL AND percentage_bps IS NOT NULL AND percentage_bps BETWEEN 1 AND {BASIS_POINTS})",
+            name="split_rule_one_allocation",
+        ),
+        CheckConstraint("status IN ('draft', 'active')", name="split_rule_status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    owner_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("paysplit.profiles.id"), index=True)
+    name: Mapped[str] = mapped_column(String(45))
+    wallet_id: Mapped[UUID | None] = mapped_column(Uuid)
+    beneficiary_id: Mapped[UUID | None] = mapped_column(Uuid)
+    priority: Mapped[int] = mapped_column(SmallInteger)
+    fixed_kobo: Mapped[int | None] = mapped_column(BigInteger)
+    percentage_bps: Mapped[int | None] = mapped_column(SmallInteger)
+    status: Mapped[str] = mapped_column(String(12), server_default=text("'draft'"))
+    creation_order: Mapped[int] = mapped_column(BigInteger, Identity(always=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
