@@ -4,10 +4,11 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ledger import record_confirmed_salary
-from app.models import Beneficiary, Profile, SplitRule, Wallet
+from app.models import AdminAuditEvent, Beneficiary, Profile, SplitRule, Wallet
 from app.provider_models import HePaidSalaryAccount, IdentityAttempt, SalaryAccount
 from conftest import make_client
 
@@ -17,14 +18,13 @@ CUSTOMER = {"Authorization": "Bearer bob-token"}
 
 def test_admin_get_routes_reject_ordinary_users(auth_http, users):
     app = make_client(auth_http, admin_user_ids=str(users["alice-token"]))
-    paths = ("me", "users", f"users/{users['bob-token']}", "executions")
+    paths = ("me", "profile", "users", f"users/{users['bob-token']}", "executions")
     with TestClient(app) as api:
         for path in paths:
             url = "/api/v1/admin/" + path
             assert api.get(url).status_code == 401
             assert api.get(url, headers={**CUSTOMER, "X-Role": "admin", "X-User-Id": str(users["alice-token"])}).status_code == 403
-        assert api.get("/api/v1/admin/me", headers=ADMIN).json() == {"role": "admin"}
-        assert api.get("/api/v1/admin/me", headers=ADMIN).headers["Cache-Control"] == "no-store"
+        assert api.get("/api/v1/admin/me", headers=ADMIN).status_code == 503
         assert api.post("/api/v1/admin/users", headers=ADMIN, json={}).status_code == 405
     with TestClient(make_client(auth_http, admin_user_ids="")) as api:
         assert api.get("/api/v1/admin/me", headers=ADMIN).status_code == 403
@@ -95,3 +95,33 @@ def test_admin_directory_and_masked_ledger_detail(auth_http, users):
                         identity_reference, "private widget", "Private Account Name", "private destination", credit.reference):
             assert private not in directory.text and private not in response.text
         assert api.get(f"/api/v1/admin/users/{uuid4()}", headers=ADMIN).status_code == 404
+
+
+def test_admin_access_and_real_profile_changes_are_audited(auth_http, users):
+    database = os.getenv("TEST_DATABASE_URL")
+    if not database:
+        pytest.skip("Set TEST_DATABASE_URL to a migrated disposable PostgreSQL database")
+    actor, ordinary = users["alice-token"], users["bob-token"]
+    app = make_client(auth_http, database, admin_user_ids=str(actor))
+    profile_url = "/api/v1/admin/profile"
+    profile = {"first_name": "Fixture", "last_name": "Admin", "phone": "+2348012345678"}
+    with TestClient(app) as api, Session(app.state.engine) as session:
+        sign_in = api.get("/api/v1/admin/me", headers=ADMIN)
+        assert sign_in.json() == {"role": "admin"}
+        assert sign_in.headers["Cache-Control"] == "no-store"
+        assert api.put(profile_url, json=profile).status_code == 401
+        assert api.put(profile_url, headers=CUSTOMER, json=profile).status_code == 403
+        assert api.get(profile_url, headers=ADMIN).json() == {"first_name": "", "last_name": "", "phone": None}
+        assert api.put(profile_url, headers=ADMIN, json={**profile, "actor_id": str(ordinary)}).status_code == 422
+        assert api.put(profile_url, headers=ADMIN, json={**profile, "phone": "bad input"}).status_code == 422
+        for payload in (profile, profile, {**profile, "phone": None}):
+            response = api.put(profile_url, headers=ADMIN, json=payload)
+            assert response.status_code == 200, response.text
+            assert api.get(profile_url, headers=ADMIN).json() == payload
+
+        events = session.scalars(select(AdminAuditEvent).where(AdminAuditEvent.actor_id.in_([actor, ordinary]))).all()
+        assert len([entry for entry in events if entry.actor_id == actor and entry.action == "admin_access_granted"]) >= 5
+        assert sum(entry.actor_id == actor and entry.action == "admin_profile_updated" for entry in events) == 2
+        assert [entry.action for entry in events if entry.actor_id == ordinary] == ["admin_access_denied"]
+        assert all(entry.created_at.utcoffset() is not None for entry in events)
+        assert set(AdminAuditEvent.__table__.columns.keys()) == {"id", "actor_id", "action", "created_at"}

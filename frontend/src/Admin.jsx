@@ -132,18 +132,72 @@ export function AdminUser() {
         <><p className="between">Biometric Identity <Status>{user.status}</Status></p><p className="between">Identity Reference <Status>{user.status}</Status></p></>}</section></div>}
   </div>
 }
+function ApiAdminSettings() {
+  const navigate = useNavigate()
+  const profile = useApiCollection(true, adminApi.profile)
+  const [saving, setSaving] = useState(false)
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+  const details = profile.items
+
+  async function save(event) {
+    event.preventDefault()
+    if (saving) return
+    const fields = new FormData(event.currentTarget)
+    setSaving(true)
+    setStatus('')
+    setError('')
+    try {
+      await adminApi.updateProfile({
+        first_name: fields.get('first_name').trim(),
+        last_name: fields.get('last_name').trim(),
+        phone: fields.get('phone').trim() || null
+      })
+      setStatus('Admin profile saved.')
+      profile.retry()
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function signOut() {
+    setError('')
+    try {
+      const { error } = await walletAuth.auth.signOut({ scope: 'local' })
+      if (error) throw error
+      navigate('/admin/signin', { replace: true })
+    } catch {
+      setError('Could not sign out. Try again.')
+    }
+  }
+
+  return <div className="page"><PageTitle title="Setting"/><p className="crumb"><Link to="/admin">Overview</Link> / Setting</p>
+    <div className="panel settings-grid"><aside className="settings-section pale"><CircleUserRound size={39}/><h2>{details?.first_name || 'Admin'}</h2><button onClick={signOut}>Sign Out</button></aside>
+      <section className="settings-section"><h2>Personal Details</h2>
+        {details ? <form className="form-grid" onSubmit={save}>
+          <div className="form-grid two"><label>First name<input name="first_name" maxLength={45} autoComplete="given-name" required defaultValue={details.first_name} disabled={saving}/></label>
+            <label>Last name<input name="last_name" maxLength={45} autoComplete="family-name" required defaultValue={details.last_name} disabled={saving}/></label></div>
+          <label>Phone number<input name="phone" type="tel" autoComplete="tel" pattern="\+[1-9][0-9]{7,14}" maxLength={16} defaultValue={details.phone ?? ''} disabled={saving}/></label>
+          <p className="muted">Use an international phone number with its country code.</p>
+          <div className="actions"><button className="primary" disabled={saving}>{saving ? 'Saving…' : 'Save Profile'}</button></div>
+        </form> : <AdminStatus result={profile} label="admin profile"/>}
+        {status && <p role="status">{status}</p>}{error && <p role="alert">{error}</p>}
+      </section>
+    </div>
+  </div>
+}
+
 export function AdminSettings() {
+  return walletApiMode ? <ApiAdminSettings/> : <DemoAdminSettings/>
+}
+
+function DemoAdminSettings() {
   const { update } = useDemo()
   const navigate = useNavigate()
   const [name, setName] = useState(() => sessionStorage.getItem('paysplit-admin-name') ?? 'Marcus Vance')
   const [status, setStatus] = useState('')
-  if (walletApiMode) return <div className="page"><PageTitle title="Setting"/><p className="crumb"><Link to="/admin">Overview</Link> / Setting</p>
-    <div className="panel settings-grid"><aside className="settings-section pale"><CircleUserRound size={39}/><h2>Admin</h2><button onClick={async () => {
-      const { error } = await walletAuth.auth.signOut({ scope: 'local' })
-      if (error) setStatus('Could not sign out. Try again.')
-      else navigate('/admin/signin', { replace: true })
-    }}>Sign Out</button></aside><section className="settings-section"><h2>Personal Details</h2><p>Administration is read-only.</p>{status && <p role="alert">{status}</p>}</section></div>
-  </div>
   return <div className="page"><PageTitle title="Setting"/><p className="crumb"><Link to="/admin">Overview</Link> / Setting</p>
     <div className="panel settings-grid"><aside className="settings-section pale"><CircleUserRound size={39}/><h2>{name}</h2><p>Demo administrator</p><button onClick={() => { update(previous => ({ ...previous, adminSignedIn: false })); navigate('/admin/signin', { replace: true }) }}>Sign Out</button></aside><div>
       <form className="settings-section" onSubmit={event => { event.preventDefault(); if (!name.trim()) return setStatus('Enter a fictional display name.'); sessionStorage.setItem('paysplit-admin-name', name.trim()); setStatus('Demo admin profile saved.') }}><h2>Personal Details</h2><label>Display Name<input required maxLength={45} value={name} onChange={event => setName(event.target.value)}/></label><button className="primary">Save Profile</button></form>

@@ -1,4 +1,4 @@
-import { walletApiMode, walletAuth } from './walletApi.js'
+import { paydayApi, walletApiMode, walletAuth } from './walletApi.js'
 import { ApiVerification, VerificationScreen } from './ProviderSetup.jsx'
 import { useVerification, verificationLabel } from './VerificationState.jsx'
 import { useState } from 'react'
@@ -8,7 +8,7 @@ import { account, mask, money, salaryInfo, walletBalance } from './demo.js'
 import { Dialog, Next, PageTitle, Status, useCustomerSession, useDemo } from './shared.jsx'
 import { DestinationIcon } from './Dashboard.jsx'
 import { ApiCollectionStatus } from './Destinations.jsx'
-import { useApiWallets } from './useApiWallets.js'
+import { useApiCollection, useApiWallets } from './useApiWallets.js'
 
 export function Verification() {
   return walletApiMode ? <ApiVerification/> : <DemoVerification/>
@@ -21,6 +21,47 @@ function DemoVerification() {
       <div className="actions"><Link className="button primary" to="/setup">Continue to Salary Setup</Link></div></> :
       <div className="actions"><button className="primary" onClick={() => update(previous => ({ ...previous, profile: { ...previous.profile, verified: true } }))}>Start verification</button></div>}
   </VerificationScreen>
+}
+
+function PaydaySettings() {
+  const { state, update } = useDemo()
+  const remote = useApiCollection(walletApiMode, paydayApi.read)
+  const savedDay = walletApiMode ? remote.items?.expected_payday : salaryInfo(state).payday
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+
+  async function save(event) {
+    event.preventDefault()
+    if (saving) return
+    const value = new FormData(event.currentTarget).get('payday')
+    const day = value === '' ? null : Number(value)
+    setMessage('')
+    setError('')
+    setSaving(true)
+    try {
+      if (walletApiMode) {
+        await paydayApi.save(day)
+        remote.retry()
+      } else {
+        update(previous => ({ ...previous, salaryInfo: { ...salaryInfo(previous), payday: day } }))
+      }
+      setMessage(day === null ? 'Expected payday cleared.' : 'Expected payday saved.')
+    } catch (cause) {
+      setError(cause.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <>{walletApiMode && !remote.items ? <ApiCollectionStatus result={remote} label="expected payday"/> :
+    <form className="form-grid" onSubmit={save}>
+      <label>Expected payday of month<input key={savedDay ?? 'unset'} name="payday" type="number" min="1" max="31" step="1" required={!walletApiMode} defaultValue={savedDay ?? ''} disabled={saving}/></label>
+      <p className="muted">For shorter months, the estimate uses the last day. A split needs a confirmed salary credit.</p>
+      <div className="actions"><button className="button" disabled={saving}>{saving ? 'Saving…' : 'Save expected payday'}</button></div>
+    </form>}
+    {message && <p role="status">{message}</p>}{error && <p className="error" role="alert">{error}</p>}
+  </>
 }
 
 export function Settings() {
@@ -121,7 +162,7 @@ export function Settings() {
           <label>Email address<input type={walletApiMode ? 'email' : 'text'} value={user?.email ?? 'Demo account'} readOnly/></label><label>Phone number<input type="tel" value={user?.phone || ''} placeholder="Unavailable" readOnly/></label></div>
           <button className="primary" disabled={saving}>{saving ? 'Saving…' : 'Save Profile'}</button>{saveError && <p className="error" role="alert">{saveError}</p>}{saved && <p role="status">{saved}</p>}
         </form>
-        <section className="settings-section"><h2>Salary Income Source</h2><div className="detail-grid"><div><small className="muted">Employer</small><p>{walletApiMode ? 'Unavailable' : income.employer || '—'}</p></div><div><small className="muted">Monthly Salary Amount</small><p>{walletApiMode ? '—' : money(income.amount)}</p></div><div><small className="muted">Expected Payday of Month</small><p>{walletApiMode ? '—' : income.payday}</p></div></div><Link to="/setup">Configure Salary Partitions <Next/></Link></section>
+        <section className="settings-section"><h2>Salary Income Source</h2><div className="detail-grid"><div><small className="muted">Employer</small><p>{walletApiMode ? 'Unavailable' : income.employer || '—'}</p></div><div><small className="muted">Monthly Salary Amount</small><p>{walletApiMode ? '—' : money(income.amount)}</p></div></div><PaydaySettings/><Link to="/setup">Configure Salary Partitions <Next/></Link></section>
         <section className="settings-section"><h2>Notifications</h2><label className="toggle between">In-app Split Notifications<input type="checkbox" role="switch" checked={state.profile.alerts} onChange={event => { const alerts = event.target.checked; update(previous => ({ ...previous, profile: { ...previous.profile, alerts } })) }}/></label></section>
         <section className="settings-section"><h2>Security</h2><div className="actions"><Link className="button" to="/settings/password">{walletApiMode ? 'Change Password' : 'Change Demo Password'}</Link><button onClick={signOut}>Sign Out</button></div>{signOutError && <p role="alert" className="error">{signOutError}</p>}</section>
       </div>
@@ -147,6 +188,7 @@ export function AccountSettings() {
   return <div className="page account-subpage"><PageTitle title={title}/><Link className="back" to="/settings"><ArrowLeft size={17}/> Profile &amp; Settings</Link>
     <section className="panel form-panel">
       {section === 'account' && <><h2>Salary Account</h2>{walletApiMode ? <Link className="button primary" to="/setup">View Test Salary Account</Link> : <><p className="muted">Fictional demo account</p><dl>{[['Account Holder', state.profile.name], ['Bank', demoAccount.bank], ['Account Number', mask(demoAccount.lastFour)]].map(([label, value]) => <div className="between" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><Link className="button primary" to="/setup">Configure Salary Account</Link></>}</>}
+      {section === 'account' && <PaydaySettings/>}
       {section === 'personal' && <><dl><div className="between"><dt>Name</dt><dd>{walletApiMode ? user?.user_metadata?.full_name ?? '—' : state.profile.name}</dd></div><div className="between"><dt>Email</dt><dd>{user?.email ?? 'Demo account'}</dd></div><div className="between"><dt>Verification</dt><dd><Status>{walletApiMode ? verificationLabel(verification) : state.profile.verified ? 'Verified' : 'Unverified'}</Status></dd></div></dl><Link className="button" to="/verification">Profile Verification</Link></>}
       {section === 'two-factor' && <p>Two-factor authentication setup is currently unavailable in PaySplit.</p>}
       {section === 'notifications' && <><h2>Notifications</h2>{(walletApiMode ? [['alerts', 'In-app notifications']] : [['alerts', 'Push notifications'], ['emailAlerts', 'Email alerts'], ['smsAlerts', 'SMS alerts']]).map(([key, label]) => <label className="toggle between" key={key}>{label}<input type="checkbox" role="switch" checked={state.profile[key] ?? false} onChange={event => { const checked = event.target.checked; update(previous => ({ ...previous, profile: { ...previous.profile, [key]: checked } })) }}/></label>)}<p className="muted">{walletApiMode ? 'This browser stores your in-app preference. Email and SMS delivery settings are unavailable.' : 'Preferences apply to the demo. No messages are sent.'}</p></>}

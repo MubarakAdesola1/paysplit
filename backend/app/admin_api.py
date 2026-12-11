@@ -3,14 +3,16 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select, true
-from sqlalchemy.orm import aliased
+from pydantic import BaseModel, ConfigDict, StringConstraints
+from sqlalchemy import func, or_, select, true
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, aliased
 
-from .api import Database, User
+from .api import Database, Name, User
 from .ledger import wallet_balance_expression
 from .ledger_models import BeneficiaryPayout, LedgerMovement, SalaryCredit, SplitOutcome, SplitRun
-from .models import Beneficiary, Profile, SplitRule, Wallet
+from .models import AdminAuditEvent, AdminProfile, Beneficiary, Profile, SplitRule, Wallet
 from .provider_api import ATTEMPT_DURATION
 from .provider_models import HePaidSalaryAccount, IdentityAttempt, SalaryAccount
 
@@ -18,7 +20,19 @@ HISTORY_LIMIT = 50
 
 
 def require_admin(user: User, request: Request, response: Response) -> None:
-    if not user.email_confirmed or user.id not in request.app.state.settings.admin_user_ids:
+    allowed = user.email_confirmed and user.id in request.app.state.settings.admin_user_ids
+    engine = request.app.state.engine
+    if engine is not None:
+        try:
+            with Session(engine) as session, session.begin():
+                action = "admin_access_granted" if allowed else "admin_access_denied"
+                session.add(AdminAuditEvent(actor_id=user.id, action=action))
+        except SQLAlchemyError as exc:
+            if allowed:
+                raise HTTPException(503, "Admin audit storage is unavailable.") from exc
+    elif allowed:
+        raise HTTPException(503, "Admin audit storage is unavailable.")
+    if not allowed:
         raise HTTPException(403, "PaySplit administrator access is required.")
     response.headers["Cache-Control"] = "no-store"
 
@@ -109,6 +123,22 @@ class ExecutionHistory(BaseModel):
     executions: list[ExecutionSummary]
 
 
+class AdminProfileRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    first_name: str = ""
+    last_name: str = ""
+    phone: str | None = None
+
+
+class AdminProfileUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    first_name: Name
+    last_name: Name
+    phone: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^\+[1-9][0-9]{7,14}$")] | None = None
+
+
 def masked_email(email: str | None) -> str | None:
     if not email:
         return None
@@ -164,6 +194,31 @@ def execution_rows(session: Database, owner_id: UUID | None = None) -> list[Exec
 @router.get("/me")
 def admin_session() -> dict[str, str]:
     return {"role": "admin"}
+
+
+@router.get("/profile", response_model=AdminProfileRead)
+def read_admin_profile(user: User, session: Database) -> AdminProfileRead:
+    profile = session.get(AdminProfile, user.id)
+    return AdminProfileRead.model_validate(profile) if profile is not None else AdminProfileRead()
+
+
+@router.put("/profile", response_model=AdminProfileRead)
+def update_admin_profile(payload: AdminProfileUpdate, user: User, session: Database) -> AdminProfileRead:
+    values = payload.model_dump()
+    statement = insert(AdminProfile).values(actor_id=user.id, **values)
+    changed = session.scalar(statement.on_conflict_do_update(
+        index_elements=[AdminProfile.actor_id],
+        set_=values,
+        where=or_(
+            AdminProfile.first_name.is_distinct_from(statement.excluded.first_name),
+            AdminProfile.last_name.is_distinct_from(statement.excluded.last_name),
+            AdminProfile.phone.is_distinct_from(statement.excluded.phone),
+        ),
+    ).returning(AdminProfile.actor_id))
+    if changed is not None:
+        session.add(AdminAuditEvent(actor_id=user.id, action="admin_profile_updated"))
+    session.commit()
+    return AdminProfileRead(**values)
 
 
 @router.get("/users", response_model=list[UserSummary])

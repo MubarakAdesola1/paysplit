@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Activity, Bell, ChevronRight, Eye, EyeOff, Plane, Plus, Upload, Wallet } from 'lucide-react'
-import { account, activePlan, availableBalance, chartMonths, mask, money, ruleAmount, salaryEstimate, salaryInfo, walletBalance } from './demo.js'
+import { account, activePlan, availableBalance, chartMonths, dateLabel, mask, money, ruleAmount, salaryEstimate, salaryInfo, walletBalance } from './demo.js'
 import { Dialog, Empty, Next, PageTitle, Status, useCustomerSession, useDemo } from './shared.jsx'
 import { walletColors } from './AllocationFields.jsx'
 import { SalarySetup } from './SalarySetup.jsx'
@@ -9,7 +9,8 @@ import { Ledger, StatementExport } from './Transactions.jsx'
 import { ApiCollectionStatus } from './Destinations.jsx'
 import { useApiCollection, useApiWallets } from './useApiWallets.js'
 import { useVerification } from './VerificationState.jsx'
-import { listNotifications, listTransactionHistory, providerApi, splitRuleApi, walletApiMode } from './walletApi.js'
+import { listNotifications, listTransactionHistory, paydayApi, providerApi, splitRuleApi, walletApiMode } from './walletApi.js'
+import { nextExpectedPayday } from './payday.js'
 
 const alerts = [
   ['Your salary split plan is ready for review.', '/rules'],
@@ -79,7 +80,7 @@ export function Dashboard({ setup = false }) {
 function SalarySummary({ children }) {
   const track = useRef(null)
   const [selected, setSelected] = useState(0)
-  const labels = ['Salary Account Balance', 'Split Allocation', 'Total in Wallets', 'Expected Next Split Run']
+  const labels = ['Salary Account Balance', 'Split Allocation', 'Total in Wallets', 'Next Expected Salary']
   const cardOffset = index => {
     const cards = track.current.querySelectorAll('.salary-card, .metric')
     return cards[index].offsetLeft - cards[0].offsetLeft
@@ -93,6 +94,14 @@ function SalarySummary({ children }) {
     <div className="metric-pager" aria-label="Salary metrics">{labels.map((name, index) => <button key={name} type="button" aria-label={'Show ' + name} aria-pressed={selected === index} onClick={() => track.current.scrollTo({ left: cardOffset(index), behavior: 'auto' })}/>)}</div></>
 }
 
+function PaydayMetric({ day, loading, error }) {
+  const next = nextExpectedPayday(day)
+  return <Link className="metric" to="/settings/account"><span>Next Expected Salary <Next/></span>
+    <strong>{next ? dateLabel(next) : loading ? 'Checking…' : error ? 'Unavailable' : 'Set payday'}</strong>
+    <small>Estimate · Africa/Lagos</small>
+  </Link>
+}
+
 function ApiDashboard({ setup }) {
   const { items: verification } = useVerification()
   const { user } = useCustomerSession()
@@ -100,6 +109,7 @@ function ApiDashboard({ setup }) {
   const account = useApiCollection(true, providerApi.salaryAccount)
   const wallets = useApiWallets(true)
   const history = useApiCollection(true, listTransactionHistory)
+  const payday = useApiCollection(true, paydayApi.read)
   const savedRules = useApiCollection(true, splitRuleApi.list)
   const details = account.items?.account
   const [hidden, setHidden] = useState(false)
@@ -133,7 +143,7 @@ function ApiDashboard({ setup }) {
         <div className="summary-metrics">
           <Link className="metric" to="/rules"><span>Split Allocation <Next/></span><strong>{savedRules.items && latestSalary ? money(allocation) : '—'}</strong><small>{activeRules.length} Split running</small></Link>
           <Link className="metric" to="/destinations"><span>Total in Wallets <Next/></span><strong>{wallets.items ? money(wallets.items.reduce((sum, wallet) => sum + wallet.balance, 0)) : '—'}</strong><small>{wallets.items?.filter(wallet => wallet.target).length ?? 0} Target wallets</small></Link>
-          <Link className="metric" to="/rules/execute"><span>Expected Next Split Run <Next/></span><strong>—</strong><small>Fund Status <Status>{(balance.items?.balance_kobo ?? 0) > 0 ? 'Available' : 'Unavailable'}</Status></small></Link>
+          <PaydayMetric day={payday.items?.expected_payday} loading={payday.loading} error={payday.error}/>
         </div>
       </SalarySummary>
       <div className="dashboard-grid">
@@ -175,7 +185,7 @@ function DemoDashboard({ setup }) {
         <div className="summary-metrics">
         <Link className="metric" to="/rules"><span>Split Allocation <Next/></span><strong>{money(allocation)}</strong><small>{plan.length} Split running <em>{Math.round(salary ? allocation / salary * 100 : 0)}% of Salary</em></small></Link>
         <Link className="metric" to="/destinations"><span>Total in Wallets <Next/></span><strong>{money(walletTotal)}</strong><small>{wallets.length} Active wallets <b>{wallets.filter(item => item.target).length} Target wallets</b></small></Link>
-        <Link className="metric" to="/rules/run"><span>Expected Next Split Run <Next/></span><strong>{salary ? 'Dec ' + salaryInfo(state).payday + ', 2026' : '—'}</strong><small>Fund Status <Status>{state.profile.verified && allocation > 0 && availableBalance(state) >= allocation ? 'Available' : 'Unavailable'}</Status></small></Link>
+        <PaydayMetric day={salaryInfo(state).payday}/>
         </div>
       </SalarySummary>
       <div className="dashboard-grid">

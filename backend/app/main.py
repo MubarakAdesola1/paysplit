@@ -19,7 +19,7 @@ from .provider_api import router as provider_router
 from .hepaid_api import router as hepaid_router
 from .history_api import router as history_router
 from .ledger_models import BeneficiaryPayout
-from .models import Notification
+from .models import AdminAuditEvent, AdminProfile, Notification, Profile
 from .notifications import notification_worker
 
 
@@ -96,6 +96,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 connection.execute(select(entries.c.account_id).limit(1))
                 connection.execute(select(BeneficiaryPayout.outcome_id).limit(0))
                 connection.execute(select(Notification.id).limit(0))
+                connection.execute(select(Profile.expected_payday).limit(0))
+                connection.execute(select(AdminAuditEvent.id).limit(0))
+                connection.execute(select(AdminProfile.actor_id).limit(0))
         except SQLAlchemyError as exc:
             raise HTTPException(status_code=503, detail="The database is not ready.") from exc
         return {"status": "ready"}

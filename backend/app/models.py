@@ -15,10 +15,34 @@ class Base(DeclarativeBase):
 
 class Profile(Base):
     __tablename__ = "profiles"
+    __table_args__ = (CheckConstraint("expected_payday BETWEEN 1 AND 31", name="profile_expected_payday_range"),)
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     financially_eligible: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     notification_email: Mapped[str | None] = mapped_column(String(254))
+    expected_payday: Mapped[int | None] = mapped_column(SmallInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AdminProfile(Base):
+    __tablename__ = "admin_profiles"
+
+    actor_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    first_name: Mapped[str] = mapped_column(String(45))
+    last_name: Mapped[str] = mapped_column(String(45))
+    phone: Mapped[str | None] = mapped_column(String(16))
+
+
+class AdminAuditEvent(Base):
+    __tablename__ = "admin_audit_events"
+    __table_args__ = (CheckConstraint(
+        "action IN ('admin_access_granted', 'admin_access_denied', 'admin_profile_updated')",
+        name="admin_audit_event_action",
+    ),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    actor_id: Mapped[UUID] = mapped_column(Uuid, index=True)
+    action: Mapped[str] = mapped_column(String(24))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

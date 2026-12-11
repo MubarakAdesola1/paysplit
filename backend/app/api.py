@@ -75,6 +75,26 @@ def read_profile(user: User, session: Database) -> ProfileRead:
     return ProfileRead(id=profile.id, email=user.email, created_at=profile.created_at)
 
 
+class PaydaySetting(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_payday: Annotated[int, Field(strict=True, ge=1, le=31)] | None
+
+
+@router.get("/me/payday", response_model=PaydaySetting)
+def read_payday(user: User, session: Database) -> PaydaySetting:
+    day = session.scalar(select(Profile.expected_payday).where(Profile.id == user.id))
+    return PaydaySetting(expected_payday=day)
+
+
+@router.put("/me/payday", response_model=PaydaySetting)
+def update_payday(payload: PaydaySetting, user: User, session: Database) -> PaydaySetting:
+    ensure_profile(session, user.id)
+    session.execute(update(Profile).where(Profile.id == user.id).values(expected_payday=payload.expected_payday))
+    session.commit()
+    return payload
+
+
 class NotificationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

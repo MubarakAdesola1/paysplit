@@ -257,6 +257,8 @@ function adminUser(row) {
 
 export const adminApi = {
   session: signal => request('/admin/me', { signal }),
+  profile: signal => request('/admin/profile', { signal }),
+  updateProfile: body => request('/admin/profile', { method: 'PUT', body }),
   users: async signal => (await request('/admin/users', { signal })).map(adminUser),
   executions: signal => request('/admin/executions', { signal }),
   user: async (id, signal) => {
@@ -268,6 +270,11 @@ export const adminApi = {
         value: (row.fixed_kobo ?? row.percentage_bps) / 100, active: row.status === 'active' }))
     }
   }
+}
+
+export const paydayApi = {
+  read: signal => request('/me/payday', { signal }),
+  save: expected_payday => request('/me/payday', { method: 'PUT', body: { expected_payday } })
 }
 
 export async function listTransactionHistory(signal) {
