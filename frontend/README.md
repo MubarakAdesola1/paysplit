@@ -42,20 +42,21 @@ In API mode, use **Destinations → Beneficiary** to manage fictional, masked be
 
 1. Import the repository with `frontend` as **Root Directory** and **Vite** as the framework preset. Use `npm ci` to install, `npm run build` to build, and `dist` as the output directory. `vercel.json` serves the React app on direct visits to nested routes.
 2. Set the Production build variable `VITE_API_BASE_URL=https://paysplit-backend-txwr.onrender.com/api/v1`. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` for the same hosted test project as the Render backend. Keep HePaid and Dojah secrets in the backend environment.
-3. Add `https://frontend-delta-orcin-82.vercel.app` to Render's `FRONTEND_ORIGINS` and preserve any other approved origins. Configure the Supabase email confirmation URLs below.
+3. Add `https://frontend-delta-orcin-82.vercel.app` to Render's `FRONTEND_ORIGINS` and preserve any other approved origins. Configure the Supabase signup email below.
 4. Open `/signin` directly and sign in with a confirmed, Dojah-eligible test user. In **Salary Setup**, provision a test account, refresh, and confirm the same account appears. Open **Transactions** and verify the signed-in user's history or empty state. In a separate session with a confirmed unverified user, verify Salary Setup is gated and the provisioning API returns `403`.
 
-### Signup and email confirmation
+### Signup and email verification code
 
-In the hosted Supabase project, open **Authentication → URL Configuration** and set these values. Preserve existing redirect URLs that the project still needs.
+In the hosted Supabase project, keep **Authentication → URL Configuration → Site URL** set to `https://frontend-delta-orcin-82.vercel.app`. Signup codes are entered at `/check-email`, so this flow needs no redirect. Preserve approved redirect URLs for other auth flows. The previous `/auth/confirm` route remains available for signup links already sent.
 
-| Setting | Exact URL |
-| --- | --- |
-| Site URL | `https://frontend-delta-orcin-82.vercel.app` |
-| Redirect URL | `https://frontend-delta-orcin-82.vercel.app/auth/confirm` |
-| Optional local Vite redirect URL | `http://localhost:5173/auth/confirm` |
-| Optional local loopback redirect URL | `http://127.0.0.1:5173/auth/confirm` |
+Enable email signup and **Confirm email** in **Authentication → Sign In / Providers → Email** and set the email OTP length to `6`. In **Authentication → Email Templates → Confirm signup**, replace the confirmation link with a code and leave other templates as they are. For example:
 
-Enable email signup and **Confirm email** in **Authentication → Sign In / Providers → Email**. In the **Confirm signup** email template, use `{{ .ConfirmationURL }}` as the link target. Supabase verifies the link before redirecting to PaySplit. Signup and resend supply the exact callback URL for the current origin. Invalid or expired links offer a new confirmation email and a sign-in link. [Supabase redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls) · [Supabase email templates](https://supabase.com/docs/guides/auth/auth-email-templates)
+```html
+<h2>Your PaySplit verification code</h2>
+<p>Enter this six-digit code on the PaySplit signup screen:</p>
+<p><strong>{{ .Token }}</strong></p>
+```
 
-For public signup email, enable **Authentication → SMTP Settings → Custom SMTP**. Use the regional SMTP host, port `587` with STARTTLS, and current SMTP username and password from the intended **ZeptoMail Mail Agent → SMTP/API → SMTP**, plus a From address on a verified domain. Enter the credentials only in Supabase's SMTP settings. Disable link tracking for confirmation emails. The prior ZeptoMail check reached TLS and failed at SMTP AUTH with `535`. Supabase's default sender is limited to project team addresses. Verify public delivery with a fresh test inbox outside the project team, open the link, and confirm that PaySplit shows **Email confirmed**. [Supabase custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) · [ZeptoMail SMTP setup](https://www.zoho.com/cpaas/articles/smtp-configuration.html)
+PaySplit calls Supabase's signup resend and email OTP verification endpoints. After Supabase confirms the code and returns a session, PaySplit opens the welcome screen. KYC and Salary Setup follow separately. [Supabase email templates](https://supabase.com/docs/guides/auth/auth-email-templates) · [Verify a signup OTP](https://supabase.com/docs/reference/javascript/auth-verifyotp)
+
+For public signup email, enable **Authentication → SMTP Settings → Custom SMTP**. Use the regional SMTP host, port `587` with STARTTLS, and current SMTP username and password from the intended **ZeptoMail Mail Agent → SMTP/API → SMTP**, plus a From address on a verified domain. Enter the credentials only in Supabase's SMTP settings. The prior ZeptoMail check reached TLS and failed at SMTP AUTH with `535`. Supabase's default sender is limited to project team addresses. Verify public delivery with a fresh test inbox outside the project team, paste the received code into PaySplit, and check that the welcome screen opens. [Supabase custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) · [ZeptoMail SMTP setup](https://www.zoho.com/cpaas/articles/smtp-configuration.html)

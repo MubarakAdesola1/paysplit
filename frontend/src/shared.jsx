@@ -26,14 +26,14 @@ export function SessionProvider({ children }) {
     })
     return () => subscription.unsubscribe()
   }, [])
-  return <SessionContext.Provider value={{ loading, signedIn: walletApiMode ? Boolean(session) : state.signedIn }}>{children}</SessionContext.Provider>
+  return <SessionContext.Provider value={{ loading, signedIn: walletApiMode ? Boolean(session) : state.signedIn, user: session?.user }}>{children}</SessionContext.Provider>
 }
 export const useCustomerSession = () => useContext(SessionContext)
 export const Brand = ({ to = '/' }) => <Link className="brand" to={to}><span className="brand-mark" aria-hidden="true" />Paysplit</Link>
 export const Status = ({ children }) => <span className={'status ' + String(children).toLowerCase().replaceAll(' ', '-')}>{children}</span>
 export const Empty = ({ title = 'Nothing to show yet', children }) => <div className="empty"><strong>{title}</strong><p>{children}</p></div>
 export const Next = () => <ChevronRight size={17} aria-hidden="true" />
-export function Dialog({ title, onClose, children, className, hideHeading = false }) {
+export function Dialog({ title, onClose, children, className, hideHeading = false, closeLabel = 'Close dialog', closeIcon = <X size={19}/> }) {
   const ref = useRef()
   const trigger = useRef(null)
   useEffect(() => {
@@ -48,7 +48,7 @@ export function Dialog({ title, onClose, children, className, hideHeading = fals
     onClose()
   }
   return <dialog ref={ref} className={className} aria-label={title} onCancel={event => { event.preventDefault(); close() }}>
-    <div className={hideHeading ? 'dialog-close-only' : 'between'}>{!hideHeading && <h2>{title}</h2>}<button className="icon-button" aria-label="Close dialog" onClick={close}><X size={19}/></button></div>
+    <div className={hideHeading ? 'dialog-close-only' : 'between'}>{!hideHeading && <h2>{title}</h2>}<button className="icon-button" aria-label={closeLabel} onClick={close}>{closeIcon}</button></div>
     {children}
   </dialog>
 }

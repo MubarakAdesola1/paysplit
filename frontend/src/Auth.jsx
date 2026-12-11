@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, Check, Eye, EyeOff, Fingerprint, LockKeyhole } from 'lucide-react'
 import { Brand, Dialog, useCustomerSession, useDemo } from './shared.jsx'
 import { walletApiMode, walletAuth, walletConfigurationError } from './walletApi.js'
 import { demoSignup, demoVerificationCode, switchToCustom, switchToSample } from './demo.js'
+import otpBackIcon from './assets/otp-back.svg'
+import otpCloseIcon from './assets/otp-close.svg'
+import otpHeaderIcon from './assets/otp-header.svg'
 
 function LandingBackdrop({ inert }) {
   const { loading, signedIn } = useCustomerSession()
@@ -18,7 +21,7 @@ function LandingBackdrop({ inert }) {
 export function Landing() { return <LandingBackdrop/> }
 
 const confirmationPath = '/auth/confirm'
-const confirmationUrl = () => window.location.origin + confirmationPath
+const emailCodeLength = 6
 
 function EmailScreen({ title, children }) {
   const navigate = useNavigate()
@@ -29,33 +32,73 @@ function EmailScreen({ title, children }) {
 
 export function CheckEmail() {
   const { state } = useLocation()
+  const navigate = useNavigate()
+  const emailInput = useRef(null)
+  const codeInput = useRef(null)
+  const [code, setCode] = useState('')
   const [feedback, setFeedback] = useState(null)
-  const [sending, setSending] = useState(false)
+  const [pending, setPending] = useState(null)
+  const signupEmail = state?.email
   if (!walletApiMode) return <Navigate to="/signup" replace/>
-  async function resend(event) {
-    event.preventDefault()
-    if (!walletAuth || sending) return
-    const email = new FormData(event.currentTarget).get('email').trim()
+  function updateCode(value) {
+    setCode(value.replace(/[^0-9]/g, '').slice(0, emailCodeLength))
+    if (feedback?.invalidCode) setFeedback(null)
+  }
+  async function submitCode(action) {
+    if (!walletAuth || pending || emailInput.current?.reportValidity() === false) return
+    const email = signupEmail ?? emailInput.current.value.trim()
     setFeedback(null)
-    setSending(true)
+    setPending(action)
     try {
-      const { error } = await walletAuth.auth.resend({ type: 'signup', email, options: { emailRedirectTo: confirmationUrl() } })
-      setFeedback(error ? { error: error.message } : { message: 'If this account is awaiting confirmation, a new link has been requested.' })
+      if (action === 'resend') {
+        const { error } = await walletAuth.auth.resend({ type: 'signup', email })
+        if (error) setFeedback({ error: error.message })
+        else {
+          setCode('')
+          setFeedback({ message: 'New code requested. Check your email.' })
+        }
+        return
+      }
+      const { data, error } = await walletAuth.auth.verifyOtp({ email, token: code, type: 'email' })
+      if (error) {
+        const invalidCode = ['otp_expired', 'invalid_credentials'].includes(error.code)
+        setFeedback({ error: invalidCode ? 'This code is incorrect or has expired. Try again or resend a code.' : error.message, invalidCode })
+      } else if (!data.session?.user?.email_confirmed_at) {
+        setFeedback({ error: 'Supabase did not confirm your email. Try again or request a new code.' })
+      } else {
+        navigate('/welcome', { replace: true })
+      }
     } catch {
       setFeedback({ error: 'Could not reach Supabase Auth. Try again.' })
     } finally {
-      setSending(false)
+      setPending(null)
+      codeInput.current?.focus()
     }
   }
-  return <EmailScreen title="Check your email">
-    <p>{state?.email ? <>Open the PaySplit confirmation link sent to <strong>{state.email}</strong>.</> : 'Open your PaySplit confirmation link or request a fresh one below.'} Check your spam folder if it is missing.</p>
-    <form onSubmit={resend}>
-      <label>Email<input name="email" type="email" autoComplete="email" required defaultValue={state?.email}/></label>
-      {(feedback?.error || walletConfigurationError) && <p className="error" role="alert">{feedback?.error || walletConfigurationError}</p>}
-      {feedback?.message && <p role="status">{feedback.message}</p>}
-      <div className="auth-footer"><button className="primary" disabled={sending || !walletAuth}>{sending ? 'Requesting link…' : 'Resend confirmation email'}</button><p><Link to="/signin">Back to sign in</Link></p></div>
-    </form>
-  </EmailScreen>
+  return <><LandingBackdrop inert/><Dialog title="Check your email" onClose={() => navigate(signupEmail ? '/signup' : '/signin')} className="auth-overlay otp-overlay" hideHeading
+    closeLabel={signupEmail ? 'Back to signup' : 'Back to sign in'} closeIcon={<><img className="otp-close" src={otpCloseIcon} alt=""/><img className="otp-back" src={otpBackIcon} alt=""/></>}>
+    <div className="auth-content otp-content">
+      <div className="auth-heading otp-heading">
+        <img className="otp-icon" src={otpHeaderIcon} alt=""/>
+        <h1><span className="otp-desktop-title">Please check your email</span><span className="otp-mobile-title">Check Your Email</span></h1>
+        <p>{signupEmail ? <>We’ve sent a six-digit code to <strong>{signupEmail}</strong></> : 'Enter the email you used to sign up and your six-digit code.'}</p>
+      </div>
+      <form className="otp-form" onSubmit={event => { event.preventDefault(); submitCode('verify') }} aria-busy={Boolean(pending)}>
+        {!signupEmail && <label>Email<input ref={emailInput} type="email" autoComplete="email" maxLength={254} required readOnly={Boolean(pending)}/></label>}
+        <label className="otp-field">
+          <span className="sr-only">Verification code</span>
+          <input ref={codeInput} value={code} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={emailCodeLength} required readOnly={Boolean(pending)}
+            aria-invalid={feedback?.invalidCode || undefined} aria-describedby={feedback?.error ? 'otp-feedback' : undefined}
+            onChange={event => updateCode(event.currentTarget.value)} onPaste={event => { if (!pending) { event.preventDefault(); updateCode(event.clipboardData.getData('text')) } }}/>
+          <span className="otp-segments" aria-hidden="true">{Array.from({ length: emailCodeLength }, (_, index) => <span key={index} data-active={index === Math.min(code.length, emailCodeLength - 1)}>{code[index]}</span>)}</span>
+        </label>
+        <p className="resend-code">Didn’t get a code? <button type="button" className="link-button" disabled={Boolean(pending) || !walletAuth} onClick={() => submitCode('resend')}>{pending === 'resend' ? 'Sending code…' : 'Resend code'}</button>.</p>
+        {(feedback?.error || walletConfigurationError) && <p className="error" id="otp-feedback" role="alert">{feedback?.error || walletConfigurationError}</p>}
+        {feedback?.message && <p className="auth-notice" role="status">{feedback.message}</p>}
+        <button className="primary otp-submit" disabled={Boolean(pending) || !walletAuth}>{pending === 'verify' ? 'Verifying…' : 'Verify email'}</button>
+      </form>
+    </div>
+  </Dialog></>
 }
 
 export function ConfirmEmail() {
@@ -87,7 +130,7 @@ export function ConfirmEmail() {
   }, [search, hash])
   if (result === 'checking') return <EmailScreen title="Confirming your email"><p role="status">Checking your confirmation link…</p></EmailScreen>
   if (result === 'confirmed') return <EmailScreen title="Email confirmed"><p>Your PaySplit account is ready.</p><div className="auth-footer"><Link className="button primary" to="/dashboard">Go to dashboard</Link></div></EmailScreen>
-  return <EmailScreen title="Confirmation link unavailable"><p role="alert">This link may have expired, already been used, or be invalid.</p><div className="auth-footer"><Link className="button primary" to="/check-email">Request a new link</Link><p><Link to="/signin">Sign in if you already confirmed</Link></p></div></EmailScreen>
+  return <EmailScreen title="Confirmation link unavailable"><p role="alert">This link may have expired, already been used, or be invalid.</p><div className="auth-footer"><Link className="button primary" to="/check-email">Request a code</Link><p><Link to="/signin">Sign in if you already confirmed</Link></p></div></EmailScreen>
 }
 
 const copy = {
@@ -140,10 +183,10 @@ export function Auth({ stage = 'signin' }) {
           const lastName = fields.get('lastName').trim()
           if (!firstName || !lastName) return setError('Enter your first and last name.')
           const { data, error } = await walletAuth.auth.signUp({ email, password, options: {
-            emailRedirectTo: confirmationUrl(), data: { first_name: firstName, last_name: lastName, full_name: `${firstName} ${lastName}` }
+            data: { first_name: firstName, last_name: lastName, full_name: `${firstName} ${lastName}` }
           } })
           if (error) return setError(error.message)
-          if (data.session) navigate('/dashboard', { replace: true })
+          if (data.session) navigate('/welcome', { replace: true })
           else navigate('/check-email', { replace: true, state: { email } })
           return
         }
@@ -212,7 +255,7 @@ export function Auth({ stage = 'signin' }) {
           {stage === 'signin' && !walletSignIn && <Link className="forgot-link" to="/forgot-password">Forgot password</Link>}
           {stage === 'verify' && <><p className="demo-code">Demo code <strong>{demoVerificationCode}</strong></p><label className="code-label"><span className="sr-only">Verification code</span><input name="code" className="code-input" maxLength="6" pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" required/></label><p className="resend-code">Didn’t get a code? <button type="button" className="link-button" onClick={() => setNotice('Demo code ready. Use ' + demoVerificationCode + '.')}>Click to resend</button>.</p></>}
           {(error || (hostedAuth && walletConfigurationError)) && <p className="error" role="alert">{error || walletConfigurationError}</p>}
-          {unconfirmedEmail && <Link to="/check-email" state={{ email: unconfirmedEmail }}>Resend confirmation email</Link>}
+          {unconfirmedEmail && <Link to="/check-email" state={{ email: unconfirmedEmail }}>Verify your email</Link>}
           {(notice || routeState?.notice) && <p className="auth-notice" role="status">{notice || routeState.notice}</p>}
           <div className="auth-footer"><button className="primary" disabled={submitting || (hostedAuth && !walletAuth)}>{hostedSignup ? (submitting ? 'Creating account…' : 'Create account') : submitting ? 'Signing in…' : ({ signup: 'Confirm', verify: 'Verify email', forgot: 'Send reset code', reset: 'Reset password' })[stage] ?? 'Log in'}</button>
             {stage === 'signup' && <p>Already have an account? <Link to="/signin">Sign in</Link></p>}
@@ -232,9 +275,11 @@ export function Auth({ stage = 'signin' }) {
 
 export function Welcome() {
   const { state } = useDemo()
+  const { user } = useCustomerSession()
+  const name = walletApiMode ? user?.user_metadata?.first_name : state.profile.name.split(' ')[0]
   const navigate = useNavigate()
   return <><LandingBackdrop inert/><Dialog title="Welcome to PaySplit" className="auth-overlay welcome-overlay" hideHeading onClose={() => navigate('/dashboard')}>
-    <div className="welcome-content"><div className="welcome-check"><Check size={70} strokeWidth={4}/></div><h1>Welcome to PaySplit, {state.profile.name.split(' ')[0]}</h1><p>Your demo account is confirmed. Personalise your profile and set up your salary partitions.</p>
+    <div className="welcome-content"><div className="welcome-check"><Check size={70} strokeWidth={4}/></div><h1>Welcome to PaySplit{name ? `, ${name}` : ''}</h1><p>{walletApiMode ? 'Your email is confirmed. Your PaySplit account is ready.' : 'Your demo account is confirmed. Personalise your profile and set up your salary partitions.'}</p>
       <div className="welcome-steps"><div><small>Step 1</small><h2>Profile &amp; Identity Verification</h2><p>Biometric liveness</p></div><div><small>Step 2</small><h2>Setup Checklist</h2><p>Income, vaults &amp; rules</p></div></div>
       <div className="welcome-actions"><Link className="button" to="/dashboard">Go to Dashboard</Link><Link className="button primary" to="/verification">Continue to KYC</Link></div>
     </div></Dialog></>

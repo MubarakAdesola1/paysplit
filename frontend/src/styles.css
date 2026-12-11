@@ -325,6 +325,43 @@ dialog::backdrop { background: #0a16277a; backdrop-filter: blur(2px); }
 .resend-code .link-button { font-size: inherit; text-decoration: underline; }
 .auth-content .code-label { justify-items: center; }
 .code-input { font-family: monospace; font-size: 23px !important; letter-spacing: .46em; text-align: center; width: min(100%, 300px) !important; }
+.otp-overlay { border-radius: 20px; box-shadow: 0 20px 24px -4px #1018281a, 0 8px 8px -4px #1018280a; }
+.otp-overlay .dialog-close-only { inset: 16px 16px auto auto; }
+.otp-overlay .dialog-close-only .icon-button { width: 44px; height: 44px; }
+.otp-back, .otp-mobile-title { display: none; }
+.otp-content { padding: 24px; }
+.otp-heading { margin: 0 0 44px; }
+.otp-heading .otp-icon { margin-bottom: 12px; }
+.otp-heading h1 { font-weight: 500; line-height: 28px; letter-spacing: normal; }
+.otp-heading p { line-height: 20px; overflow-wrap: anywhere; }
+.otp-heading strong { font-weight: inherit; }
+.otp-form { display: grid; gap: 0; }
+.otp-form > label:not(.otp-field) { margin-bottom: 16px; }
+.otp-form .otp-field { position: relative; width: min(100%, 408px); justify-self: center; margin: 0; }
+.otp-content form .otp-field input { position: absolute; inset: 0; height: 100%; min-height: 0; padding: 0; border: 0; background: transparent; color: transparent; caret-color: transparent; outline: none; box-shadow: none; }
+.otp-segments { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.otp-segments > span { display: grid; place-items: center; height: 60px; border: 1px solid #dde3e8; border-radius: 10px; background: #fff; color: #102d40; font-size: 24px; }
+.otp-field:focus-within .otp-segments > [data-active="true"] { border-color: #007dcb; outline: 2px solid #007dcb; }
+.otp-field input[aria-invalid="true"] + .otp-segments > span { border-color: #b42318; }
+.otp-form .resend-code { font-size: 14px; line-height: 20px; margin: 12px 0 0; }
+.otp-form .resend-code button { color: inherit; padding: 0; border: 0; line-height: inherit; }
+.otp-form .error, .otp-form .auth-notice { margin: 12px 0 0; text-align: center; }
+.otp-submit { min-height: 60px; margin-top: 16px; border-radius: 12px; background: #33a7f5; color: #082334; font-size: 16px; }
+@media (max-width: 600px) {
+  .auth-overlay.otp-overlay:not(.welcome-overlay) { background: #f7f7f7; }
+  .otp-overlay .dialog-close-only { inset: 20px auto auto 16px; }
+  .otp-overlay .dialog-close-only .icon-button { border: 1px solid #d6edfd; border-radius: 32px; }
+  .otp-close, .otp-desktop-title, .otp-heading .otp-icon { display: none; }
+  .otp-back, .otp-mobile-title { display: inline; }
+  .auth-content.otp-content { padding: 88px 16px 24px; }
+  .auth-heading.otp-heading { margin: 0 0 63px; }
+  .auth-heading.otp-heading h1 { font-size: 24px; font-weight: 600; }
+  .otp-heading strong, .otp-form .resend-code button { color: #006da9; }
+  .otp-form .otp-field { width: min(100%, 338px); }
+  .otp-segments > span { height: 48px; border-radius: 8px; font-size: 19px; }
+  .otp-form .resend-code { margin-top: 20px; }
+  .otp-submit { min-height: 50px; margin-top: 100px; text-transform: capitalize; }
+}
 .mobile-signup { display: none; }
 .welcome-overlay { width: 803px; }
 .welcome-content { text-align: center; padding: 45px 24px 24px; }
