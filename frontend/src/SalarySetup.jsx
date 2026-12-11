@@ -3,9 +3,11 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Banknote, Check, GitFork, Landmark, Users, Wallet } from 'lucide-react'
 import { categories, fictionalAccounts, mask, money, salaryInfo } from './demo.js'
 import { RuleAllocationFields, WalletTargetFields } from './AllocationFields.jsx'
-import { Dialog, useDemo } from './shared.jsx'
+import { Dialog, PageTitle, Status, useDemo } from './shared.jsx'
 import { ApiSalarySetup } from './ProviderSetup.jsx'
-import { walletApiMode } from './walletApi.js'
+import { beneficiaryApi, providerApi, splitRuleApi, walletApiMode } from './walletApi.js'
+import { useApiCollection, useApiWallets } from './useApiWallets.js'
+import { useVerification, verificationLabel } from './VerificationState.jsx'
 
 const steps = [
   ['Income', 'Salary Income Source', Banknote],
@@ -16,7 +18,37 @@ const steps = [
 ]
 const emptyDestination = { name: '', category: '', target: '', accountId: '', color: 'Green', narration: '' }
 export function SalarySetup({ onReady } = {}) {
-  return walletApiMode ? <ApiSalarySetup onReady={onReady}/> : <DemoSalarySetup/>
+  const { state } = useDemo()
+  const navigate = useNavigate()
+  if (walletApiMode) return <ApiSalarySetup onReady={onReady}/>
+  if (state.profile.verified) return <DemoSalarySetup/>
+  return <Dialog title="Salary Account Setup" className="setup-dialog" onClose={() => navigate('/dashboard')}>
+    <p>Complete the demo identity verification to set up a fictional salary account.</p>
+    <Link className="button primary" to="/verification">Verify identity</Link>
+  </Dialog>
+}
+
+export function SetupChecklist() {
+  const { state } = useDemo()
+  const verification = useVerification()
+  const account = useApiCollection(walletApiMode, providerApi.salaryAccount)
+  const wallets = useApiWallets(walletApiMode)
+  const beneficiaries = useApiCollection(walletApiMode, beneficiaryApi.list)
+  const rules = useApiCollection(walletApiMode, splitRuleApi.list)
+  const eligible = walletApiMode ? verification.items?.financially_eligible : state.profile.verified
+  const status = (result, ready) => result.loading ? 'Checking' : result.error ? 'Unavailable' : ready ? 'Complete' : 'To do'
+  const tasks = [
+    ['Verify your identity', walletApiMode ? 'Complete BVN or NIN and liveness checks in one Dojah session.' : 'Complete one simulated identity check.', '/verification', walletApiMode ? verificationLabel(verification) : eligible ? 'Verified' : 'To do'],
+    ['Set up a salary account', 'Create a test salary collection account after verification.', eligible ? '/setup' : '/verification', walletApiMode ? status(account, account.items?.account) : state.setupComplete ? 'Complete' : 'To do'],
+    ['Create a wallet', 'Set aside funds for a saving goal.', '/destinations?tab=wallets', walletApiMode ? status(wallets, wallets.items?.length) : state.destinations.some(item => item.type === 'wallet') ? 'Complete' : 'To do'],
+    ['Add a beneficiary', 'Save a destination for test payments.', '/destinations?tab=beneficiaries', walletApiMode ? status(beneficiaries, beneficiaries.items?.length) : state.destinations.some(item => item.type === 'beneficiary') ? 'Complete' : 'To do'],
+    ['Create a split rule', 'Choose how to allocate part of a salary.', '/rules', walletApiMode ? status(rules, rules.items?.length) : state.rules.length ? 'Complete' : 'To do']
+  ]
+  return <div className="page"><PageTitle title="Setup Checklist"/><p className="crumb"><Link to="/dashboard">Dashboard</Link> / Setup Checklist</p>
+    <section className="panel checklist-panel"><ol>{tasks.map(([label, description, link, stage]) => <li key={label}>
+      <div><Link to={link}>{label}</Link><p className="muted">{description}</p></div><Status>{stage}</Status>
+    </li>)}</ol></section>
+  </div>
 }
 
 function DemoSalarySetup() {

@@ -43,9 +43,9 @@ export function Ledger({ title, rows, compact = false, focusSearch = false, show
   return <section className="panel ledger">
     <div className="between panel-heading"><h2>{title}</h2><div className="actions toolbar">
       <label className="search"><Search size={17}/><span className="sr-only">Search {title}</span><input autoFocus={focusSearch} type="search" placeholder="Search" value={query} onChange={event => { setQuery(event.target.value); setPage(1) }}/></label>
-      <div className="segments" aria-label="Destination filter">{[['all', compact ? 'All Transactions' : 'All'], ['wallet', 'Wallets'], ['beneficiary', 'Beneficiaries']].map(([value, label]) => <button key={value} aria-pressed={type === value} onClick={() => { setType(value); setPage(1) }}>{label}</button>)}</div>
+      <div className="segments" aria-label="Destination filter">{[['all', compact ? 'All Transactions' : 'All'], ...(testLedger ? [['salary', 'Salary']] : []), ['wallet', 'Wallets'], ['beneficiary', 'Beneficiaries']].map(([value, label]) => <button key={value} aria-pressed={type === value} onClick={() => { setType(value); setPage(1) }}>{label}</button>)}</div>
       {!compact && <select aria-label="Status" value={status} onChange={event => { setStatus(event.target.value); setPage(1) }}><option value="all">All statuses</option>{(testLedger ? ['Posted', 'Awaiting payout integration', 'Payout queued', 'Payout pending', 'Payout succeeded', 'Payout failed', 'Payout reversed', 'Skipped'] : ['Successful', 'Pending', 'Failed', 'Skipped']).map(value => <option key={value}>{value}</option>)}</select>}
-      {mobileExport && <button className="primary mobile-ledger-export" onClick={mobileExport}><ArrowDownToLine size={16}/> Export</button>}
+      {mobileExport && <button className="primary mobile-ledger-export" onClick={mobileExport}><ArrowDownToLine size={16}/> Export Statement CSV</button>}
     </div></div>
     {visible.length ? <><div className="table-wrap" tabIndex={0} role="region" aria-label={title}><table><thead><tr>{showReference && <th>Reference</th>}<th>Destination / Rule</th><th>Category</th><th>Date</th><th>Status</th><th>Amount</th><th><span className="sr-only">Details</span></th></tr></thead>
       <tbody>{visible.map(row => <tr key={row.id}>{showReference && <td>{row.reference ?? row.id}</td>}<td><span className="transaction-name"><ArrowUpRight size={17}/>{row.destination?.name ?? row.name}</span></td><td><span className="tag">{row.destination?.category ?? 'Salary'}</span></td><td>{dateLabel(row.date)}</td><td><Status>{row.status}</Status></td><td className="blue">{money(row.amount)}</td><td><Link className="icon-button bare" aria-label={'View transaction ' + row.id} to={'/transactions/' + row.id}><Next/></Link></td></tr>)}</tbody>
@@ -64,7 +64,7 @@ export function Transactions({ remote: inherited } = {}) {
   const download = () => exportLedger(walletApiMode ? rows.filter(row => row.posted) : rows, walletApiMode)
   return <div className="page transactions-page"><PageTitle title="Transactions">{rows && <button className="primary desktop-ledger-export" onClick={download}><ArrowDownToLine size={16}/> Export Statement CSV</button>}</PageTitle>
     <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Transactions</p>
-    {walletApiMode && <p className="muted">The test statement includes posted movements. Beneficiary outcomes appear in split history while they await payout integration.</p>}
+    {walletApiMode && <p className="muted">The test statement includes posted ledger movements and completed sandbox payouts. Pending, skipped, and failed outcomes remain visible in history.</p>}
     {rows ? <Ledger title="Transactions & Splits History" rows={rows} focusSearch={params.has('search')} mobileExport={download} testLedger={walletApiMode}/> :
       <ApiCollectionStatus result={remote} label="transaction history"/>}
   </div>
@@ -76,7 +76,7 @@ export function TransactionDetail({ receipt = false }) {
   const remote = useApiCollection(walletApiMode, listTransactionHistory)
   const rows = walletApiMode ? remote.items : state.ledger
   const row = rows?.find(item => item.id === id)
-  const destination = state.destinations.find(item => item.id === row?.destinationId)
+  const destination = walletApiMode ? null : state.destinations.find(item => item.id === row?.destinationId)
   const type = row?.destinationType ?? destination?.type
   const canReceipt = !walletApiMode || row?.posted
   return <><Transactions remote={walletApiMode ? remote : undefined}/>

@@ -6,7 +6,7 @@ import { DestinationIcon } from './Dashboard.jsx'
 import { Dialog, Empty, Next, PageTitle, Status, useDemo } from './shared.jsx'
 import { Ledger } from './Transactions.jsx'
 import { WalletTargetFields, walletColors } from './AllocationFields.jsx'
-import { beneficiaryApi, listDestinations, providerApi, walletApi, walletApiMode } from './walletApi.js'
+import { beneficiaryApi, listDestinations, providerApi, splitRuleApi, walletApi, walletApiMode } from './walletApi.js'
 import { useApiCollection } from './useApiWallets.js'
 
 export function WalletCards({ items, state, admin = false }) {
@@ -23,7 +23,7 @@ export function BeneficiaryTable({ items, admin = false }) {
   return entries.length ? <><div className="table-wrap beneficiary-table" tabIndex={0} role="region" aria-label="Beneficiaries"><table><thead><tr><th>Recipient / Entity</th><th>Bank Name</th><th>Account Number</th><th>Category</th><th>Status</th>{!admin && <th>Details</th>}</tr></thead>
     <tbody>{entries.map(item => <tr key={item.id}><td>{item.name}</td><td>{item.account?.bank}</td><td>{item.account && mask(item.account.lastFour)}</td><td>{item.category}</td><td><Status>{item.lastFour ? 'Unverified' : item.paused ? 'Paused' : 'Active'}</Status></td>{!admin && <td><Link className="icon-button bare" to={'/destinations/' + item.id} aria-label={'View ' + item.name}><Next/></Link></td>}</tr>)}</tbody></table></div>
     {!admin && <ul className="beneficiary-cards rule-cards">{entries.map(item => <li key={item.id}><Link to={'/destinations/' + item.id}><span><strong>{item.name}</strong><small>{item.account?.bank} · {item.account && mask(item.account.lastFour)}</small></span><span><Status>{item.lastFour ? 'Unverified' : item.paused ? 'Paused' : 'Active'}</Status></span><Next/></Link></li>)}</ul>}
-    </> : <Empty title="No matching beneficiaries">Add a demo beneficiary or try another search.</Empty>
+    </> : <Empty title="No matching beneficiaries">{admin ? 'This demo user has no saved beneficiaries.' : 'Add a beneficiary or try another search.'}</Empty>
 }
 export function ApiCollectionStatus({ result, label = 'wallets' }) {
   if (result.loading) return <p className="panel-heading" role="status">Loading {label}…</p>
@@ -48,7 +48,7 @@ export function Destinations({ showBeneficiaries = false }) {
   const items = walletApiMode ? (remote.items ?? []) : state.destinations.filter(item => item.type === (beneficiary ? 'beneficiary' : 'wallet'))
   return <div className="page"><PageTitle title="Destinations"/><p className="crumb"><Link to="/dashboard">Dashboard</Link> / Destinations</p>
     <section className="panel destination-panel"><div className="between panel-heading"><div className="segments" aria-label="Destination type">{[['Wallets', false], ['Beneficiary', true]].map(([label, value]) => <button key={label} aria-pressed={beneficiary === value} onClick={() => setParams(value ? { tab: 'beneficiaries' } : {})}>{label}</button>)}</div><Link className="button primary" to={beneficiary ? '/destinations/beneficiaries/new' : '/destinations/wallets/new'}><Plus size={16}/>{beneficiary ? 'Add Beneficiary' : 'Create Wallet'}</Link></div>
-    {(remote.loading || remote.signIn || remote.error) ? <ApiCollectionStatus result={remote} label={beneficiary ? 'beneficiaries' : 'wallets'}/> : beneficiary ? <><div className="between panel-heading"><h2>All Beneficiary</h2><div className="actions"><label className="search"><Search size={16}/><span className="sr-only">Search beneficiaries</span><input type="search" placeholder="Search" value={query} onChange={event => setQuery(event.target.value)}/></label><div className="segments" aria-label="Beneficiary status">{(walletApiMode ? ['All', 'Unverified'] : ['All', 'Active', 'Paused']).map(value => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</button>)}</div></div></div><BeneficiaryTable items={items.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase()) && (filter === 'All' || walletApiMode || !!item.paused === (filter === 'Paused')))}/></> :
+    {(remote.loading || remote.signIn || remote.error) ? <ApiCollectionStatus result={remote} label={beneficiary ? 'beneficiaries' : 'wallets'}/> : beneficiary ? <><div className="between panel-heading"><h2>All Beneficiaries</h2><div className="actions"><label className="search"><Search size={16}/><span className="sr-only">Search beneficiaries</span><input type="search" placeholder="Search" value={query} onChange={event => setQuery(event.target.value)}/></label>{!walletApiMode && <div className="segments" aria-label="Beneficiary status">{['All', 'Active', 'Paused'].map(value => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</button>)}</div>}</div></div><BeneficiaryTable items={items.filter(item => item.name.toLowerCase().includes(query.trim().toLowerCase()) && (filter === 'All' || walletApiMode || !!item.paused === (filter === 'Paused')))}/></> :
       items.length ? <WalletCards items={items} state={state}/> : <Empty title="No wallets yet">Create a wallet to start saving.</Empty>}
     </section>
     {!beneficiary && !walletApiMode && <Ledger title="All Wallet Activity" rows={state.ledger.filter(row => items.some(item => item.id === row.destinationId))}/>}
@@ -109,6 +109,7 @@ export function DestinationForm({ type, edit = false }) {
         <label>Bank Name<input name="bankName" required maxLength={60} defaultValue={current?.bankName}/></label>
         <label>{edit ? 'Replacement Account Number (optional)' : 'Fictional Account Number'}<input name="accountNumber" required={!edit} inputMode="numeric" pattern="[0-9]{10}" maxLength={10} autoComplete="off" placeholder={edit ? mask(current.lastFour) : '10 digits'}/></label>
         {hepaid && <label>Test Bank Code (optional)<input name="bankCode" inputMode="numeric" pattern="[0-9]{3,8}" maxLength={8}/><small className="muted">Enter this with the full test account number to enable sandbox payouts.</small></label>}
+        {salaryAccount.error && <p className="muted full-form-row">Payment provider details could not be loaded. You can still save this destination.</p>}
         </> : <label className="full-form-row">Fictional Bank Account<select name="account" required defaultValue={current?.accountId ?? ''}><option value="" disabled>Select a demo account</option>{fictionalAccounts.map(item => <option key={item.id} value={item.id}>{item.name} · {item.bank} · {mask(item.lastFour)}</option>)}</select></label>}
         <label className="full-form-row">Payment Narration / Reference Note (optional)<input name="narration" defaultValue={current?.narration} maxLength={80} placeholder="e.g. payment for rent"/></label></>}
       </div>
@@ -121,6 +122,7 @@ export function DestinationDetail() {
   const { id } = useParams()
   const { state, update } = useDemo()
   const remote = useApiCollection(walletApiMode, listDestinations)
+  const savedRules = useApiCollection(walletApiMode, splitRuleApi.list)
   const item = (walletApiMode ? remote.items : state.destinations)?.find(entry => entry.id === id)
   if (walletApiMode && (remote.loading || remote.signIn || remote.error)) {
     return <div className="page"><PageTitle title="Destination"/><ApiCollectionStatus result={remote} label="destinations"/><Link to="/destinations">Back to destinations</Link></div>
@@ -129,13 +131,14 @@ export function DestinationDetail() {
   const wallet = item.type === 'wallet'
   const account = walletApiMode && !wallet ? { name: item.name, bank: item.bankName, lastFour: item.lastFour } : fictionalAccounts.find(entry => entry.id === item.accountId)
   const balance = walletApiMode ? item.balance ?? 0 : walletBalance(state, id)
-  const rules = state.rules.filter(rule => rule.destinationId === id)
-  return <div className="page"><PageTitle title={item.name}>{!walletApiMode && !wallet && <button onClick={() => update(previous => ({ ...previous, destinations: previous.destinations.map(entry => entry.id === id ? { ...entry, paused: !entry.paused } : entry) }))}>{item.paused ? 'Resume Beneficiary' : 'Pause Beneficiary'}</button>}{(!walletApiMode || !wallet) && <Link className="button" to={'/destinations/' + id + '/edit'}>Edit {wallet ? 'Wallet' : 'Beneficiary'}</Link>}<Link className="button primary" to={'/rules/new?destination=' + id}>Configure Rule</Link></PageTitle>
+  const rules = (walletApiMode ? savedRules.items ?? [] : state.rules).filter(rule => rule.destinationId === id)
+  const ruleLink = rules.length ? '/rules/' + rules[0].id : '/rules/new?destination=' + id
+  return <div className="page"><PageTitle title={item.name}>{!walletApiMode && !wallet && <button onClick={() => update(previous => ({ ...previous, destinations: previous.destinations.map(entry => entry.id === id ? { ...entry, paused: !entry.paused } : entry) }))}>{item.paused ? 'Resume Beneficiary' : 'Pause Beneficiary'}</button>}{(!walletApiMode || !wallet) && <Link className="button" to={'/destinations/' + id + '/edit'}>Edit {wallet ? 'Wallet' : 'Beneficiary'}</Link>}{(!walletApiMode || savedRules.items) && <Link className="button primary" to={ruleLink}>{rules.length ? 'View Rule' : 'Configure Rule'}</Link>}</PageTitle>
     <Link className="back" to={wallet ? '/destinations' : '/destinations?tab=beneficiaries'}><ArrowLeft size={17}/> Destinations</Link>
     <section className="panel destination-detail"><div className="detail-grid"><div className="metric"><span>{wallet ? 'Available Balance' : walletApiMode ? 'Verification Status' : 'Total Allocated'}</span><strong>{walletApiMode && !wallet ? 'Unverified' : money(balance)}</strong><small>{item.category}</small></div>
       {item.target > 0 && <><div className="metric"><span>Total Amount Needed</span><strong>{money(Math.max(0, item.target - balance))}</strong><small>To reach target</small></div><div className="metric"><span>Goal Progress Target</span><strong>{Math.round(balance / item.target * 100)}%</strong><progress aria-label="Goal progress" max={item.target} value={Math.min(item.target, balance)}/></div></>}
       {account && <div className="metric"><span>Fictional Account Details</span><strong>{mask(account.lastFour)}</strong><small>{account.name} · {account.bank} <Status>{item.lastFour ? 'Unverified' : item.paused ? 'Paused' : 'Active'}</Status></small></div>}</div>
-      {!walletApiMode && <div className="panel-heading"><h2>Linked Rule</h2>{rules.length ? rules.map(rule => <p key={rule.id}><Link to={'/rules/' + rule.id + '/edit'}>{rule.name} <Next/></Link></p>) : <p className="muted">No split rule linked yet.</p>}</div>}
+      <div className="panel-heading"><h2>Linked Rule</h2>{walletApiMode && !savedRules.items ? <ApiCollectionStatus result={savedRules} label="linked rule"/> : rules.length ? rules.map(rule => <p key={rule.id}><Link to={'/rules/' + rule.id}>{rule.name} <Next/></Link></p>) : <p className="muted">No split rule linked yet.</p>}</div>
     </section>
     {!wallet && item.narration && <p className="beneficiary-note"><strong>Payment Narration</strong> {item.narration}</p>}
     {!walletApiMode && <Ledger title={wallet ? 'Wallet Transaction History' : 'Transfer History'} rows={state.ledger.filter(row => row.destinationId === id)}/>}

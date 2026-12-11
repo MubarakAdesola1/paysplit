@@ -20,28 +20,38 @@ export function DestinationIcon({ category, color }) {
   const Icon = { Vacation: Plane, Emergency: Activity, Investment: Wallet }[category] ?? Wallet
   return <span className={'destination-icon ' + category.toLowerCase()} style={color ? { backgroundColor: color } : undefined}><Icon size={21}/></span>
 }
-function CashFlow({ state }) {
+const confirmedSalary = row => row.destinationType === 'salary' && row.name === 'Salary credit' && row.posted
+const settledAllocation = row => row.posted && row.name !== 'Ledger reversal' && ['wallet', 'beneficiary'].includes(row.destinationType)
+const amountFor = (rows, filter) => rows.filter(filter).reduce((sum, row) => sum + row.amount, 0)
+
+function CashFlow({ state, history }) {
   const [range, setRange] = useState(9)
-  const [selected, setSelected] = useState('2026-11')
-  const months = chartMonths.slice(-range).map(month => {
+  const [selected, setSelected] = useState(null)
+  const today = new Date()
+  const chartPeriod = history ? Array.from({ length: 9 }, (_, index) => {
+    const date = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 8 + index, 1))
+    return { key: date.toISOString().slice(0, 7), label: date.toLocaleDateString('en-NG', { month: 'short', timeZone: 'UTC' }) }
+  }) : chartMonths
+  const entries = history ?? state.ledger
+  const months = chartPeriod.slice(-range).map(month => {
     const totals = { wallet: 0, beneficiary: 0 }
-    state.ledger.forEach(row => {
-      if (row.status !== 'Successful' || !row.date.startsWith(month.key)) return
-      const type = state.destinations.find(item => item.id === row.destinationId)?.type
+    entries.forEach(row => {
+      if (!(history ? settledAllocation(row) : row.status === 'Successful') || !row.date.startsWith(month.key)) return
+      const type = history ? row.destinationType : state.destinations.find(item => item.id === row.destinationId)?.type
       if (type) totals[type] += row.amount
     })
     return { ...month, ...totals }
   })
   const max = Math.max(100000, ...months.flatMap(month => [month.wallet, month.beneficiary]))
-  const selectedMonth = months.find(month => month.key === selected)
+  const selectedMonth = months.find(month => month.key === (selected ?? (history ? months.at(-1)?.key : '2026-11')))
   return <section className="cash-flow"><h2>Salary Allocation &amp; Split Cash Flow</h2>
-    <div className="between chart-head"><strong className="amount">{money(salaryEstimate(state))}</strong><div className="actions"><span className="chart-key">Wallets</span><span className="chart-key black">Beneficiaries</span><select aria-label="Cash flow date range" value={range} onChange={event => { setRange(Number(event.target.value)); setSelected('2026-11') }}><option value={9}>Apr – Dec 2026</option><option value={3}>Oct – Dec 2026</option></select></div></div>
+    <div className="between chart-head"><strong className="amount">{money(history ? amountFor(history, row => settledAllocation(row) && months.some(month => row.date.startsWith(month.key))) : salaryEstimate(state))}</strong><div className="actions"><span className="chart-key">Wallets</span><span className="chart-key black">Beneficiaries</span><select aria-label="Cash flow date range" value={range} onChange={event => { setRange(Number(event.target.value)); setSelected(null) }}><option value={9}>{history ? 'Last 9 months' : 'Apr – Dec 2026'}</option><option value={3}>{history ? 'Last 3 months' : 'Oct – Dec 2026'}</option></select></div></div>
     <div className="chart"><div className="chart-axis" aria-hidden="true"><span>{money(max)}</span><span>{money(max / 2)}</span><span>₦0</span><span>−{money(max / 2)}</span><span>−{money(max)}</span></div>
-      <div className="chart-bars" style={{ '--columns': months.length }}>{months.map(month => <button type="button" key={month.key} className={'chart-bar ' + (selected === month.key ? 'selected' : '')} aria-pressed={selected === month.key} aria-label={month.label + ' 2026, wallets ' + money(month.wallet) + ', beneficiaries ' + money(month.beneficiary)} onClick={() => setSelected(month.key)}>
-        {month.wallet > 0 && <span className="bar up" style={{ height: month.wallet / max * 49 + '%' }}/>} {month.beneficiary > 0 && <span className="bar down" style={{ height: month.beneficiary / max * 49 + '%' }}/>}<span className="bar-label">{month.label} 26</span>
+      <div className="chart-bars" style={{ '--columns': months.length }}>{months.map(month => <button type="button" key={month.key} className={'chart-bar ' + (selectedMonth?.key === month.key ? 'selected' : '')} aria-pressed={selectedMonth?.key === month.key} aria-label={month.label + ' ' + month.key.slice(0, 4) + ', wallets ' + money(month.wallet) + ', beneficiaries ' + money(month.beneficiary)} onClick={() => setSelected(month.key)}>
+        {month.wallet > 0 && <span className="bar up" style={{ height: month.wallet / max * 49 + '%' }}/>} {month.beneficiary > 0 && <span className="bar down" style={{ height: month.beneficiary / max * 49 + '%' }}/>}<span className="bar-label">{month.label} {month.key.slice(2, 4)}</span>
       </button>)}</div>
     </div>
-    {selectedMonth && <div className="chart-selection" aria-live="polite"><span>{selectedMonth.label} 2026</span><span className="chart-key">{money(selectedMonth.wallet)}</span><span className="chart-key black">{money(selectedMonth.beneficiary)}</span></div>}
+    {selectedMonth && <div className="chart-selection" aria-live="polite"><span>{selectedMonth.label} {selectedMonth.key.slice(0, 4)}</span><span className="chart-key">{money(selectedMonth.wallet)}</span><span className="chart-key black">{money(selectedMonth.beneficiary)}</span></div>}
   </section>
 }
 function SalaryPartition({ state }) {
@@ -73,12 +83,12 @@ function ApiDashboard({ setup }) {
   return <>
     <section className="hero dashboard-hero">
       <div className="greeting"><h1>Dashboard</h1><p>PaySplit test ledger</p></div>
-      <div className="actions hero-actions"><Link className="button primary" to="/destinations/wallets/new"><Plus size={17}/> Create Wallet</Link></div>
+      <div className="actions hero-actions"><Link className="button hero-export" to="/analytics">Analytics</Link><Link className="button hero-export" to="/setup/checklist">Setup Checklist</Link><Link className="button primary" to="/destinations/wallets/new"><Plus size={17}/> Create Wallet</Link></div>
     </section>
     <div className="dashboard-body">
       {account.items && verification && !details && <section className="onboarding between"><div><strong>Set Up Your Test Salary Account</strong>
-        <p>{verification.financially_eligible ? 'Provision a Paystack test account for confirmed deposits.' : 'Complete identity and liveness verification to get started.'}</p></div>
-        <Link className="button primary" to={verification.financially_eligible ? '/setup' : '/verification'}>{verification.financially_eligible ? 'Salary Setup' : 'Complete Verification'} <Next/></Link>
+        <p>{verification.financially_eligible ? 'Set up a test collection account for provider-confirmed deposits.' : 'Complete one identity verification session in Dojah.'}</p></div>
+        <Link className="button primary" to={verification.financially_eligible ? '/setup' : '/verification'}>{verification.financially_eligible ? 'Salary Setup' : 'Verify identity'} <Next/></Link>
       </section>}
       <section className="summary-grid" aria-label="Salary summary">
         <div className="salary-card"><h2>Posted Salary Balance</h2>
@@ -92,6 +102,7 @@ function ApiDashboard({ setup }) {
             <ApiCollectionStatus result={wallets} label="wallets"/>}
         </div>
       </section>
+      {history.items?.length > 0 && <section className="panel test-cash-flow"><CashFlow history={history.items}/></section>}
       <div className="dashboard-grid">
         {history.items ? <Ledger title="Recent Activity & Splits" rows={history.items} compact testLedger/> :
           <section className="panel form-panel"><ApiCollectionStatus result={history} label="transaction history"/></section>}
@@ -136,7 +147,7 @@ function DemoDashboard({ setup }) {
       <div className="actions hero-actions"><Link className="button hero-export" to="/analytics">Analytics</Link><button className="hero-export" onClick={() => exportLedger(state.ledger)}>Export <Upload size={17}/></button><Link className="button primary" to="/destinations/wallets/new"><Plus size={17}/> Create Wallet</Link></div>
     </section>
     <div className="dashboard-body">
-      {(!state.profile.verified || state.setupComplete === false) && <section className="onboarding between"><div><strong>Complete Onboarding</strong><p>{state.profile.verified ? 'Configure your salary, destinations, and first split rule.' : 'Complete demo verification to enable simulated split runs.'}</p></div><Link className="button primary" to={state.profile.verified ? '/setup' : '/verification'}>{state.profile.verified ? 'Setup Checklist' : 'Complete Onboarding'} <Next/></Link></section>}
+      {(!state.profile.verified || state.setupComplete === false) && <section className="onboarding between"><div><strong>Complete Onboarding</strong><p>{state.profile.verified ? 'Configure your salary, destinations, and first split rule.' : 'Complete one demo identity check to enable simulated split runs.'}</p></div><Link className="button primary" to="/setup/checklist">Setup Checklist <Next/></Link></section>}
       <section className="summary-grid" aria-label="Salary summary">
         <div className="salary-card"><h2>Salary Account Balance</h2><div className="balance-line"><strong>{hide ? '₦••••••' : money(availableBalance(state))}</strong><button className="icon-button bare" aria-label={hide ? 'Show balance' : 'Hide balance'} onClick={() => setHide(!hide)}>{hide ? <EyeOff/> : <Eye/>}</button></div><div className="actions muted">{mask(demoAccount.lastFour)} {state.profile.name}<button className="link-button" onClick={() => setAccountOpen(true)}>View Account Details</button></div></div>
         <div className="summary-metrics" ref={metricTrack} onScroll={updateMetric}>
@@ -161,6 +172,32 @@ function DemoDashboard({ setup }) {
 }
 
 export function Analytics() {
+  return walletApiMode ? <TestAnalytics/> : <DemoAnalytics/>
+}
+
+function TestAnalytics() {
+  const history = useApiCollection(true, listTransactionHistory)
+  const wallets = useApiWallets(true)
+  const rows = history.items
+  const targets = wallets.items?.filter(item => item.target)
+  const progress = targets?.length ? Math.round(targets.reduce((total, item) => total + Math.min(item.balance / item.target, 1), 0) / targets.length * 100) : 0
+  return <div className="page analytics-page"><PageTitle title="Analytics">{rows?.some(row => row.posted) && <button onClick={() => exportLedger(rows.filter(row => row.posted), true)}>Export Statement CSV <Upload size={17}/></button>}</PageTitle>
+    <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Analytics</p>
+    <p className="muted">Figures use your test ledger and wallet balances.</p>
+    {!rows ? <ApiCollectionStatus result={history} label="test analytics"/> : <>
+      <div className="admin-metrics">{[
+        ['Confirmed Salary Credits', money(amountFor(rows, confirmedSalary)), 'Provider-confirmed test deposits'],
+        ['Posted Wallet Allocations', money(amountFor(rows, row => row.destinationType === 'wallet' && settledAllocation(row))), 'Completed allocations to wallets'],
+        ['Completed Beneficiary Payouts', money(amountFor(rows, row => row.destinationType === 'beneficiary' && settledAllocation(row))), 'Settled sandbox payouts'],
+        ['Wallet Target Attainment', targets ? progress + '%' : '—', targets?.length ? 'Average across targeted wallets' : 'No target data']
+      ].map(([label, value, description]) => <div className="metric" key={label}><span>{label}</span><strong>{value}</strong><small>{description}</small></div>)}</div>
+      {wallets.error && <ApiCollectionStatus result={wallets} label="wallet targets"/>}
+      {rows.length ? <section className="panel test-cash-flow"><CashFlow history={rows}/></section> : <Empty title="No test ledger activity yet">Analytics will show totals when test transactions are posted.</Empty>}
+    </>}
+  </div>
+}
+
+function DemoAnalytics() {
   const { state } = useDemo()
   const successful = state.ledger.filter(row => row.status === 'Successful')
   const completed = successful.reduce((total, row) => total + row.amount, 0)

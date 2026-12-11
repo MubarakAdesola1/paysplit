@@ -9,6 +9,7 @@ import { DestinationDetail, DestinationForm, Destinations } from './Destinations
 import { ApiRunNow, RuleDetail, RuleForm, Rules, RunSplit } from './Rules.jsx'
 import { CustomerLayout, DemoProvider, Empty, SessionProvider, useCustomerSession, useDemo } from './shared.jsx'
 import { TransactionDetail, Transactions } from './Transactions.jsx'
+import { SetupChecklist } from './SalarySetup.jsx'
 import '@fontsource-variable/inter/wght.css'
 import './styles.css'
 
@@ -38,6 +39,7 @@ function App() {
     <Route element={<RequireCustomer/>}>
       <Route path="/dashboard" element={<Dashboard/>}/>
       <Route path="/setup" element={<Dashboard setup/>}/>
+      <Route path="/setup/checklist" element={<SetupChecklist/>}/>
       <Route path="/welcome" element={<Welcome/>}/>
       <Route path="/analytics" element={<Analytics/>}/>
       <Route path="/destinations" element={<Destinations/>}/>

@@ -7,6 +7,7 @@ import { Dialog, Empty, Next, PageTitle, Status, useDemo } from './shared.jsx'
 import { ApiCollectionStatus } from './Destinations.jsx'
 import { useApiCollection } from './useApiWallets.js'
 import { listDestinations, splitRuleApi, splitRunApi, walletApiMode } from './walletApi.js'
+import { useVerification } from './VerificationState.jsx'
 
 async function loadRules(signal) {
   const [rules, destinations] = await Promise.all([splitRuleApi.list(signal), listDestinations(signal)])
@@ -132,6 +133,7 @@ export function RuleDetail() {
   const { id } = useParams()
   const navigate = useNavigate()
   const remote = useApiCollection(walletApiMode, loadRules)
+  const verification = useVerification()
   const [changing, setChanging] = useState(false)
   const [error, setError] = useState('')
   const workspace = walletApiMode ? remote.items : state
@@ -155,7 +157,8 @@ export function RuleDetail() {
       ['Allocation', ruleValue(rule, salaryEstimate(state))], ['Method', rule.method === 'percentage' ? rule.value + '%' : 'Fixed amount'], ['Priority', rule.priority]
     ].map(([label, value]) => <div className="between" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     {error && <p className="error" role="alert">{error}</p>}
-    <div className="actions form-actions">{walletApiMode ? <button disabled={changing} onClick={changeStatus}>{rule.status === 'active' ? 'Move to Draft' : 'Activate Rule'}</button> :
+    {walletApiMode && rule.status !== 'active' && verification.items && !verification.items.financially_eligible && <p><Link to="/verification">Verify your identity</Link> before activating a rule.</p>}
+    <div className="actions form-actions">{walletApiMode ? <button disabled={changing || (rule.status !== 'active' && !verification.items?.financially_eligible)} onClick={changeStatus}>{rule.status === 'active' ? 'Move to Draft' : 'Activate Rule'}</button> :
       <button onClick={() => update(previous => ({ ...previous, rules: previous.rules.map(item => item.id === id ? { ...item, active: !item.active } : item) }))}>{rule.active ? 'Pause Rule' : 'Resume Rule'}</button>}
       <Link className="button primary" to={'/rules/' + id + '/edit'}>Edit Rule</Link></div></> : <Empty title="Rule unavailable">This split rule could not be found.</Empty>}
   </Dialog></>
@@ -202,7 +205,7 @@ function ApiSplitPreview() {
           {error && <p className="error" role="alert">{error}</p>}
           <button className="primary" disabled={loading || !selected.length}>{loading ? 'Calculating…' : 'Calculate Estimate'}</button>
         </form>}
-      {result && <dl aria-label="Split estimate results">{result.allocations.map(row => <div className="between" key={row.rule_id}><dt>{row.name}<small>Requested {money(row.requested_kobo / 100)}</small></dt><dd>{money(row.projected_kobo / 100)}{row.status === 'skipped' && <small>Skipped · Insufficient funds</small>}</dd></div>)}<div className="between"><dt>Remaining Salary</dt><dd><strong>{money(result.remaining_kobo / 100)}</strong></dd></div></dl>}
+      {result && <dl aria-label="Split estimate results">{result.allocations.map(row => <div className="between" key={row.rule_id}><dt>{row.name}<small>Requested {money(row.requested_kobo / 100)}</small></dt><dd>{money(row.projected_kobo / 100)}{row.status === 'skipped' && <small>{outcomeLabels[row.skip_reason] ?? 'Skipped'}</small>}</dd></div>)}<div className="between"><dt>Remaining Salary</dt><dd><strong>{money(result.remaining_kobo / 100)}</strong></dd></div></dl>}
     </section>
   </div>
 }
@@ -243,6 +246,7 @@ const payoutLabels = { queued: 'Payout queued', pending: 'Payout pending', succe
 
 export function ApiRunNow() {
   const remote = useApiCollection(walletApiMode, splitRunApi.listSalaryCredits)
+  const verification = useVerification()
   const [cycle, setCycle] = useState('')
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
@@ -277,14 +281,15 @@ export function ApiRunNow() {
   return <div className="page"><PageTitle title="Run Now"/><Link className="back" to="/rules"><ArrowLeft size={17}/> Split Rules</Link>
     <section className="panel form-panel"><h2>Run a Confirmed Salary Split</h2><p className="muted">Confirmed salary credits fund wallet allocations and eligible sandbox payouts.</p>
       {!remote.items ? <ApiCollectionStatus result={remote} label="confirmed salary credits"/> :
-      remote.items.length === 0 ? <Empty title="No confirmed salary credits">Choose Preview Split to work with a hypothetical salary.</Empty> :
+      remote.items.length === 0 ? <Empty title="No confirmed salary credits"><Link to="/rules/run">Preview a split</Link> with a hypothetical salary.</Empty> :
         <form onSubmit={submit}>
           <label>Confirmed pay cycle<select required disabled={loading} value={cycle} onChange={event => { setCycle(event.target.value); setResult(null); setError('') }}>
             <option value="">Choose a pay cycle</option>
             {remote.items.map(item => <option key={item.pay_cycle} value={item.pay_cycle} disabled={item.reversed && !item.run_id}>{item.pay_cycle.slice(0, 7)} · {money(item.salary_kobo / 100)}{item.reversed ? ' · Reversed' : item.run_id ? ' · Processed' : ''}</option>)}
           </select></label>
+          {credit && !credit.run_id && verification.items && !verification.items.financially_eligible && <p><Link to="/verification">Verify your identity</Link> before running a split.</p>}
           {error && <p className="error" role="alert">{error}</p>}
-          <button className="primary" disabled={!credit || loading || Boolean(result)}>{loading ? 'Loading…' : credit?.run_id ? 'View Run' : 'Run Confirmed Split'}</button>
+          <button className="primary" disabled={!credit || loading || Boolean(result) || (!credit.run_id && !verification.items?.financially_eligible)}>{loading ? 'Loading…' : credit?.run_id ? 'View Run' : 'Run Confirmed Split'}</button>
         </form>}
       {result && <dl aria-label="Confirmed split results">
         {result.outcomes.map(row => <div className="between" key={row.rule_id}><dt>{row.rule_name}<small>{payoutLabels[row.payout_status] ?? outcomeLabels[row.skip_reason ?? row.status]} · Requested {money(row.requested_kobo / 100)}</small>{row.payout_reference && <small>{row.payout_reference}</small>}</dt><dd>{money(row.allocated_kobo / 100)}</dd></div>)}

@@ -14,7 +14,7 @@ function demoUsers(state) {
 export function AdminLayout() {
   const [notifications, setNotifications] = useState(false)
   const [name] = useState(() => sessionStorage.getItem('paysplit-admin-name') ?? 'Marcus Vance')
-  return <><a className="skip" href="#content">Skip to content</a><header className="topbar admin-topbar"><Brand to="/admin"/><nav aria-label="Admin navigation"><NavLink to="/admin" end>Overview</NavLink><NavLink to="/admin/users">Manage Users</NavLink><NavLink to="/admin/settings">Settings</NavLink></nav><div className="actions admin-actions"><Link to="/admin/users?search=1" className="icon-button admin-search" aria-label="Search employees"><Search size={19}/></Link><button className="icon-button" aria-label="Admin notifications" onClick={() => setNotifications(true)}><Bell size={19}/></button><Link className="icon-button profile-link" to="/admin/settings"><CircleUserRound size={19}/> {name.split(' ')[0]}</Link></div></header><main id="content"><Outlet/></main>
+  return <><a className="skip" href="#content">Skip to content</a><header className="topbar admin-topbar"><Brand to="/admin"/><nav aria-label="Admin navigation"><NavLink to="/admin" end>Overview</NavLink><NavLink to="/admin/users">Manage Users</NavLink><NavLink to="/admin/settings">Settings</NavLink></nav><div className="actions admin-actions"><Link to="/admin/users?search=1" className="icon-button admin-search" aria-label="Search employees"><Search size={19}/></Link><button className="icon-button" aria-label="Admin notifications" onClick={() => setNotifications(true)}><Bell size={19}/></button><Link className="icon-button profile-link" to="/admin/settings"><CircleUserRound size={19}/> {name.split(' ')[0]}</Link></div></header><main id="content"><p className="wallet-api-mode-note">Demo admin workspace · fictional users and payment data</p><Outlet/></main>
     {notifications && <Dialog title="Admin Notifications" onClose={() => setNotifications(false)}><p>Review pending requests in the demo user list.</p><Link className="button primary" to="/admin/users?status=Pending" onClick={() => setNotifications(false)}>View Pending Users <Next/></Link></Dialog>}
   </>
 }
@@ -75,7 +75,7 @@ export function AdminUser() {
         <label>Demo KYC Status<select name="status" defaultValue={user.status}>{['Pending', 'Verified', 'Unverified'].map(status => <option key={status}>{status}</option>)}</select></label><button className="primary">Save Demo Review</button>
       </form>
     </Dialog>}
-    {tab === 'Profile & Verification' && <div className="admin-overview"><section className="panel settings-section"><h2>Account Details</h2><p>{user.name}</p><p>{account.bank}</p>{sample && <p>{mask(account.lastFour)}</p>}</section><section className="panel settings-section"><h2>KYC Verification Checklist</h2><p className="between">Biometric Identity <Status>{user.status}</Status></p><p className="between">Identity Reference <Status>{user.status}</Status></p></section></div>}
+    {tab === 'Profile & Verification' && <div className="admin-overview"><section className="panel settings-section"><h2>Account Details</h2><p>{user.name}</p>{sample && <p>{account.bank} · {mask(account.lastFour)}</p>}</section><section className="panel settings-section"><h2>Identity Verification</h2><p className="between">Demo identity and liveness check <Status>{user.status}</Status></p></section></div>}
   </div>
 }
 export function AdminSettings() {

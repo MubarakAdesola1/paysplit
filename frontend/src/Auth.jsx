@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, Check, Eye, EyeOff, Fingerprint, LockKeyhole } from 'lucide-react'
+import { ArrowRight, Check, Eye, EyeOff, Fingerprint } from 'lucide-react'
 import { Brand, Dialog, useCustomerSession, useDemo } from './shared.jsx'
 import { walletApiMode, walletAuth, walletConfigurationError } from './walletApi.js'
+import { useVerification, verificationLabel } from './VerificationState.jsx'
 import { demoSignup, demoVerificationCode, switchToCustom, switchToSample } from './demo.js'
 import otpBackIcon from './assets/otp-back.svg'
 import otpCloseIcon from './assets/otp-close.svg'
@@ -11,11 +12,11 @@ import otpHeaderIcon from './assets/otp-header.svg'
 function LandingBackdrop({ inert }) {
   const { loading, signedIn } = useCustomerSession()
   return <div className="landing" inert={inert || undefined}>
-    <header className="landing-header"><Brand/><nav aria-label="About PaySplit"><a href="#about">About PaySplit</a><a href="#blog">Blog</a><a href="#contact">Contact</a></nav><div className="actions">{loading ? <span role="status">Checking session…</span> : signedIn ? <Link className="button primary" to="/dashboard">Go to dashboard <ArrowRight size={16}/></Link> : <><Link to="/signin">Log in</Link><Link className="button primary" to="/signup">Create account <ArrowRight size={16}/></Link></>}</div></header>
-    <main className="landing-main"><div className="landing-copy"><h1>We automate salary partitions that ignite financial clarity.</h1><div className="actions"><a className="button store-link" href="#mobile">App Store</a><a className="button store-link" href="#mobile">Google Play</a></div></div>
+    <header className="landing-header"><Brand/><nav aria-label="About PaySplit"><a href="#about">About PaySplit</a><a href="#blog">Allocations</a><a href="#contact">Account</a></nav><div className="actions">{loading ? <span role="status">Checking session…</span> : signedIn ? <Link className="button primary" to="/dashboard">Go to dashboard <ArrowRight size={16}/></Link> : <><Link to="/signin">Log in</Link><Link className="button primary" to="/signup">Create account <ArrowRight size={16}/></Link></>}</div></header>
+    <main className="landing-main"><div className="landing-copy"><h1>We automate salary partitions that ignite financial clarity.</h1><div className="actions"><a className="button store-link" href="#mobile">Use PaySplit on mobile</a></div></div>
       <div className="landing-device" aria-hidden="true"><div className="landing-device-screen"><div className="landing-device-nav"><span className="brand-mark"/> Paysplit</div><div className="landing-device-hero">Good Afternoon, Paul!</div><div className="landing-device-figures"><span>Salary Account Balance<strong>₦600,000</strong></span><span>Split Allocation<strong>₦410,000</strong></span><span>Salary Remaining<strong>₦190,000</strong></span></div><div className="landing-device-bars">{[48, 68, 39, 90, 62, 100, 75].map(height => <i key={height} style={{ height: height + '%' }}/>)}</div></div></div>
     </main>
-    <footer className="landing-footer"><section id="about"><h2>About PaySplit</h2><p>Set aside parts of your salary for wallets and beneficiaries.</p></section><section id="blog"><h2>Blog</h2><p>Read about your allocations in the <Link to="/analytics">analytics demo</Link>.</p></section><section id="contact"><h2>Contact</h2><p>Open <Link to="/settings">Profile &amp; Settings</Link> for account options.</p></section><section id="mobile"><h2>Mobile access</h2><p>Try PaySplit in your mobile browser.</p><Link to="/signin">Log in to the web demo</Link></section></footer>
+    <footer className="landing-footer"><section id="about"><h2>About PaySplit</h2><p>Set aside parts of your salary for wallets and beneficiaries.</p></section><section id="blog"><h2>Allocations</h2><p>Review your salary allocations in <Link to="/analytics">Analytics</Link>.</p></section><section id="contact"><h2>Account options</h2><p>Open <Link to="/settings">Profile &amp; Settings</Link> to manage your account.</p></section><section id="mobile"><h2>Mobile access</h2><p>Use PaySplit in your mobile browser.</p><Link to={signedIn ? '/dashboard' : '/signin'}>{signedIn ? 'Open your dashboard' : 'Log in to PaySplit'}</Link></section></footer>
   </div>
 }
 export function Landing() { return <LandingBackdrop/> }
@@ -144,6 +145,77 @@ export function ConfirmEmail() {
   return <EmailScreen title="Confirmation link unavailable"><p role="alert">This link may have expired, already been used, or be invalid.</p><div className="auth-footer"><Link className="button primary" to="/check-email">Request a code</Link><p><Link to="/signin">Sign in if you already confirmed</Link></p></div></EmailScreen>
 }
 
+function PasswordRecovery({ reset }) {
+  const { hash, search, state } = useLocation()
+  const navigate = useNavigate()
+  const { user, loading } = useCustomerSession()
+  const [checking, setChecking] = useState(Boolean(reset && (hash || search)))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(false)
+  useEffect(() => {
+    if (!reset || (!hash && !search)) return
+    let active = true
+    const params = new URLSearchParams(hash.slice(1))
+    const access_token = params.get('access_token')
+    const refresh_token = params.get('refresh_token')
+    window.history.replaceState(window.history.state, '', '/reset-password')
+    setChecking(true)
+    async function recover() {
+      try {
+        if (params.get('type') === 'recovery' && access_token && refresh_token && !params.has('error') && walletAuth) {
+          const { data, error } = await walletAuth.auth.setSession({ access_token, refresh_token })
+          if (active && !error && data.session) {
+            navigate('/reset-password', { replace: true, state: { recoveryOwner: data.session.user.id } })
+          }
+        }
+      } catch {
+        if (active) setError('Could not open this recovery link. Request a new link and try again.')
+      } finally {
+        if (active) setChecking(false)
+      }
+    }
+    recover()
+    return () => { active = false }
+  }, [hash, navigate, reset, search])
+
+  async function submit(event) {
+    event.preventDefault()
+    if (!walletAuth || busy) return
+    const data = new FormData(event.currentTarget)
+    const password = data.get('password')
+    setError('')
+    if (reset && password !== data.get('confirm')) return setError('The passwords must match.')
+    setBusy(true)
+    try {
+      const result = reset ? await walletAuth.auth.updateUser({ password }) : await walletAuth.auth.resetPasswordForEmail(data.get('email').trim(), {
+        redirectTo: window.location.origin + '/reset-password'
+      })
+      if (result.error) setError(result.error.message)
+      else setDone(true)
+    } catch {
+      setError('Could not reach Supabase Auth. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (reset && (checking || loading)) return <EmailScreen title="Checking recovery link"><p role="status">Checking your recovery link…</p></EmailScreen>
+  if (reset && (!user?.id || user.id !== state?.recoveryOwner)) return <EmailScreen title="Recovery link unavailable"><p role="alert">{error || 'This recovery link is invalid or has expired.'}</p><div className="auth-footer"><Link className="button primary" to="/forgot-password">Request a new link</Link></div></EmailScreen>
+  if (done) return <EmailScreen title={reset ? 'Password updated' : 'Check your email'}>
+    <p role="status">{reset ? 'You can now use your new password.' : 'If an account matches that email, a password reset link has been requested.'}</p>
+    <div className="auth-footer"><Link className="button primary" to={reset ? '/dashboard' : '/signin'}>{reset ? 'Go to dashboard' : 'Back to sign in'}</Link></div>
+  </EmailScreen>
+  return <EmailScreen title={reset ? 'Reset password' : 'Forgot password?'}>
+    <form onSubmit={submit}>
+      {reset ? <><label>New password<input name="password" type="password" minLength={8} autoComplete="new-password" required/></label><label>Confirm password<input name="confirm" type="password" minLength={8} autoComplete="new-password" required/></label></> :
+        <label>Email<input name="email" type="email" autoComplete="email" required/></label>}
+      {(error || walletConfigurationError) && <p role="alert" className="error">{error || walletConfigurationError}</p>}
+      <div className="auth-footer"><button className="primary" disabled={busy || !walletAuth}>{busy ? 'Please wait…' : reset ? 'Reset password' : 'Send reset link'}</button><p><Link to="/signin">Back to sign in</Link></p></div>
+    </form>
+  </EmailScreen>
+}
+
 const copy = {
   signin: ['Welcome back!', 'Enter your details, to log in to your account'],
   signup: ['Create an account', 'Enter your email to create account'],
@@ -248,13 +320,10 @@ export function Auth({ stage = 'signin' }) {
     }
   }
 
+  if (walletApiMode && !adminRecovery && (stage === 'forgot' || stage === 'reset')) return <PasswordRecovery reset={stage === 'reset'}/>
   if (stage === 'verify' && !(purpose === 'reset' || (purpose === 'signup' && draft?.name))) return <Navigate to="/signup" replace/>
   if (stage === 'reset' && !routeState?.verifiedReset) return <Navigate to="/forgot-password" replace/>
-  return <>
-    {!admin && <LandingBackdrop inert/>}
-    {admin && <div className="admin-login-background"><Brand to="/landing"/><div><LockKeyhole size={63}/><p>PaySplit Admin</p></div></div>}
-    <Dialog title={heading} onClose={() => navigate(stage === 'verify' ? (purpose === 'reset' ? '/forgot-password' + (adminRecovery ? '?admin=1' : '') : '/signup') : '/')} className={'auth-overlay' + (admin ? ' admin-auth-overlay' : '')} hideHeading>
-      <div className="auth-content">
+  const content = <div className="auth-content">
         {stage === 'signin' && !walletSignIn && <p className="mobile-signup">Don’t have an account? <Link to="/signup">Sign Up</Link></p>}
         <div className="auth-heading">{!admin && <span className="brand-mark auth-mark" aria-hidden="true"/>}<h1>{heading}</h1><p>{walletSignIn ? 'Use your confirmed PaySplit account to sign in.' : hostedSignup ? 'Enter your details and confirm your email to get started.' : subtitle}</p></div>
         <form onSubmit={submit}>
@@ -263,7 +332,7 @@ export function Auth({ stage = 'signin' }) {
           {(['signin', 'admin', 'reset'].includes(stage) || hostedSignup) && <label>{stage === 'reset' ? 'New password' : 'Password'}<span className="password-field"><input aria-label={stage === 'reset' ? 'New password' : 'Password'} name="password" type={visible ? 'text' : 'password'} minLength={walletSignIn ? undefined : 8} required autoComplete={stage === 'reset' || hostedSignup ? 'new-password' : 'current-password'}/><button type="button" className="icon-button bare" onClick={() => setVisible(!visible)} aria-label={visible ? 'Hide password' : 'Show password'}>{visible ? <EyeOff size={19}/> : <Eye size={19}/>}</button></span></label>}
           {stage === 'reset' && <label>Confirm password<input name="confirm" type="password" minLength="8" required autoComplete="new-password"/></label>}
           {admin && <div className="between admin-login-options"><label className="inline-check"><input name="remember" type="checkbox" defaultChecked/> Remember this demo sign-in</label><Link to="/forgot-password?admin=1">Forgot password</Link></div>}
-          {stage === 'signin' && !walletSignIn && <Link className="forgot-link" to="/forgot-password">Forgot password</Link>}
+          {stage === 'signin' && <Link className="forgot-link" to="/forgot-password">Forgot password</Link>}
           {stage === 'verify' && <><p className="demo-code">Demo code <strong>{demoVerificationCode}</strong></p><label className="code-label"><span className="sr-only">Verification code</span><input name="code" className="code-input" maxLength="6" pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" required/></label><p className="resend-code">Didn’t get a code? <button type="button" className="link-button" onClick={() => setNotice('Demo code ready. Use ' + demoVerificationCode + '.')}>Click to resend</button>.</p></>}
           {(error || (hostedAuth && walletConfigurationError)) && <p className="error" role="alert">{error || walletConfigurationError}</p>}
           {unconfirmedEmail && <Link to="/check-email" state={{ email: unconfirmedEmail }}>Verify your email</Link>}
@@ -279,19 +348,25 @@ export function Auth({ stage = 'signin' }) {
           <button type="button" className="icon-button demo-biometric" onClick={openSample} aria-label="Open sample account with simulated biometric sign-in"><Fingerprint size={24}/></button>
           <p>Switch account? <button type="button" className="link-button" onClick={hasCustom ? () => { update(switchToCustom); navigate('/dashboard', { replace: true }) } : openSample}>{hasCustom ? 'Open created demo account' : 'Open sample account'}</button></p>
         </div>}
-      </div>
-    </Dialog>
-  </>
+  </div>
+  if (admin) return <main className="admin-login-page">
+    <header><Brand/></header>
+    <section className="admin-login-panel" aria-label="Admin Login">{content}</section>
+    <footer><Link to="/">Back to PaySplit</Link></footer>
+  </main>
+  return <><LandingBackdrop inert/><Dialog title={heading} onClose={() => navigate(stage === 'verify' ? (purpose === 'reset' ? '/forgot-password' + (adminRecovery ? '?admin=1' : '') : '/signup') : '/')} className="auth-overlay" hideHeading>{content}</Dialog></>
 }
 
 export function Welcome() {
   const { state } = useDemo()
   const { user } = useCustomerSession()
+  const verification = useVerification()
+  const stage = walletApiMode ? verificationLabel(verification) : state.profile.verified ? 'Verified' : 'Unverified'
   const name = walletApiMode ? user?.user_metadata?.first_name : state.profile.name.split(' ')[0]
   const navigate = useNavigate()
   return <><LandingBackdrop inert/><Dialog title="Welcome to PaySplit" className="auth-overlay welcome-overlay" hideHeading onClose={() => navigate('/dashboard')}>
     <div className="welcome-content"><div className="welcome-check"><Check size={70} strokeWidth={4}/></div><h1>Welcome to PaySplit{name ? `, ${name}` : ''}</h1><p>{walletApiMode ? 'Your email is confirmed. Your PaySplit account is ready.' : 'Your demo account is confirmed. Personalise your profile and set up your salary partitions.'}</p>
-      <div className="welcome-steps"><div><small>Step 1</small><h2>Profile &amp; Identity Verification</h2><p>Biometric liveness</p></div><div><small>Step 2</small><h2>Setup Checklist</h2><p>Income, vaults &amp; rules</p></div></div>
-      <div className="welcome-actions"><Link className="button" to="/dashboard">Go to Dashboard</Link><Link className="button primary" to="/verification">Continue to KYC</Link></div>
+      <div className="welcome-steps"><div><h2>Identity verification</h2><p>{stage === 'Verified' ? 'Your identity verification is complete.' : walletApiMode ? 'One Dojah session covers BVN or NIN and liveness.' : 'Try one simulated identity check.'}</p><p className="muted" aria-live="polite">{stage}</p></div><div><h2>Setup Checklist</h2><p>Test salary account, destinations and split rules</p></div></div>
+      <div className="welcome-actions"><Link className="button" to="/dashboard">Go to Dashboard</Link><Link className="button primary" to="/setup/checklist">Open setup checklist</Link></div>
     </div></Dialog></>
 }

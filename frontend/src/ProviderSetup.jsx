@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Fingerprint, Landmark } from 'lucide-react'
+import { Landmark, ShieldCheck } from 'lucide-react'
 import { ApiCollectionStatus } from './Destinations.jsx'
 import { Dialog, PageTitle, Status } from './shared.jsx'
 import { useApiCollection } from './useApiWallets.js'
@@ -15,10 +15,16 @@ function loadDojah() {
       const script = document.createElement('script')
       script.src = 'https://widget.dojah.io/widget.js'
       const fail = () => {
+        clearTimeout(timeout)
         script.remove()
         reject(new Error('Could not load the Dojah sandbox. Try again.'))
       }
-      script.onload = () => window.Connect ? resolve(window.Connect) : fail()
+      const timeout = setTimeout(fail, 15_000)
+      script.onload = () => {
+        clearTimeout(timeout)
+        if (window.Connect) resolve(window.Connect)
+        else fail()
+      }
       script.onerror = fail
       document.head.append(script)
     }).catch(error => {
@@ -30,19 +36,36 @@ function loadDojah() {
 }
 
 const identityMessages = {
-  not_started: 'Start a Nigerian identity and liveness check.',
-  pending: 'Your verification is still pending. Check status to try again.',
+  pending: 'Your verification is still pending. Check status for an update.',
   expired: 'This attempt expired. Start a new verification.',
   rejected: 'Dojah did not confirm all required checks. You can try again.',
   verified: 'Dojah confirmed Nigerian identity and liveness. You can set up your test salary account.'
 }
 
+export function VerificationScreen({ demo = false, children }) {
+  return <div className="page verification-page"><PageTitle title="Profile Verification"/>
+    <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Profile Verification</p>
+    <section className="panel identity-panel">
+      <div className="identity-illustration"><ShieldCheck size={56} aria-hidden="true"/></div>
+      <div className="identity-content"><h2>Verify your identity</h2>
+        <p className="muted">{demo ? 'This demo simulates one identity and liveness check using fictional data.' : 'The Dojah sandbox modal guides you through BVN or NIN verification and a liveness check in one session. Use sandbox test data in the modal.'}</p>
+        {children}
+      </div>
+    </section>
+  </div>
+}
+
 export function ApiVerification() {
   const remote = useVerification()
-  const [launching, setLaunching] = useState(false)
-  const [error, setError] = useState('')
+  const [widget, setWidget] = useState(null)
+  const [outcome, setOutcome] = useState(null)
+  const launch = useRef(null)
   const state = remote.items
   const retry = remote.retry
+  const confirming = remote.polling || (outcome?.checking && remote.loading)
+  const canRetryWhileChecking = outcome?.kind === 'closed' || outcome?.kind === 'error'
+
+  useEffect(() => () => { launch.current = null }, [])
 
   useEffect(() => {
     if (!retry) return
@@ -57,51 +80,58 @@ export function ApiVerification() {
     }
   }, [retry])
   async function start() {
-    setError('')
-    setLaunching(true)
+    if (launch.current) return
+    const attemptLaunch = {}
+    launch.current = attemptLaunch
+    setOutcome(null)
+    setWidget('opening')
     try {
-      const attempt = await providerApi.startIdentity()
       const Connect = await loadDojah()
-      const refresh = () => {
-        setLaunching(false)
-        remote.retry()
+      if (launch.current !== attemptLaunch) return
+      const attempt = await providerApi.startIdentity()
+      if (launch.current !== attemptLaunch) return
+      const finished = (kind, detail) => {
+        if (launch.current !== attemptLaunch) return
+        launch.current = null
+        setWidget(null)
+        setOutcome({ kind, detail, checking: true })
+        retry?.()
       }
-      const widget = new Connect({
+      const connection = new Connect({
         type: 'custom',
         embed: false,
         app_id: attempt.app_id,
         p_key: attempt.public_key,
         config: { widget_id: attempt.widget_id },
         reference_id: attempt.reference_id,
-        onSuccess: refresh,
-        onClose: refresh,
-        onError: () => { setError('The Dojah widget reported an error. Check the status or try again.'); refresh() }
+        onSuccess: () => finished('submitted'),
+        onClose: () => finished('closed'),
+        onError: () => finished('error', 'Dojah could not complete this attempt. You can try again.')
       })
-      widget.setup()
-      widget.open()
+      connection.setup()
+      if (launch.current !== attemptLaunch) return
+      setWidget('open')
+      connection.open()
     } catch (cause) {
-      setError(cause.message)
-      setLaunching(false)
-      if (cause.status === 409) remote.retry()
+      if (launch.current !== attemptLaunch) return
+      launch.current = null
+      setWidget(null)
+      setOutcome({ kind: 'error', detail: cause.status === 503 ? 'Dojah sandbox verification is temporarily unavailable. Try again later.' : cause.message })
+      if (cause.status === 409) retry?.()
     }
   }
-  return <div className="page verification-page"><PageTitle title="Profile Verification"/>
-    <div className="panel verification">
-      <aside className="verification-steps"><Fingerprint size={42}/><ol><li><span>1</span>Nigerian Identity</li><li><span>2</span>Liveness Check</li></ol></aside>
-      <section className="form-panel verification-form"><h2>Dojah Sandbox Verification</h2>
-        <p className="muted">Use Dojah’s sandbox test data. Enter identity details and complete liveness only in the Dojah widget.</p>
-        {state ? <><p role="status">{state.financially_eligible ? <><Status>Verified</Status> {identityMessages.verified}</> :
-          remote.polling ? 'Confirming your verification…' : identityMessages[state.status]}</p>
-          <div className="actions">
-            {state.financially_eligible ? <Link className="button primary" to="/setup">Continue to Salary Setup</Link> :
-              <><button className="primary" disabled={launching} onClick={start}>{launching ? 'Dojah verification open…' : state.status === 'pending' ? 'Open Dojah Verification' : 'Start Verification'}</button>
-              {!remote.polling && <button type="button" disabled={launching} onClick={retry}>Check status</button>}</>}
-          </div>
-        </> : <ApiCollectionStatus result={remote} label="verification status"/>}
-        {error && !state?.financially_eligible && <p className="error" role="alert">{error}</p>}
-      </section>
-    </div>
-  </div>
+  return <VerificationScreen>
+    {state?.financially_eligible ? <><p role="status"><Status>Verified</Status> {identityMessages.verified}</p><div className="actions"><Link className="button primary" to="/setup">Continue to Salary Setup</Link></div></> : <>
+      {confirming ? <p role="status">Confirming your verification…</p> : state ?
+        identityMessages[state.status] && <p role="status">{identityMessages[state.status]}</p> : <ApiCollectionStatus result={remote} label="verification status"/>}
+      {outcome?.kind === 'closed' && (!state || state.status === 'pending') && <p className="muted">The Dojah window closed. If you didn’t finish, you can reopen verification.</p>}
+      {outcome?.detail && <p className="error" role="alert">{outcome.detail}</p>}
+      {(state || widget || (confirming && canRetryWhileChecking)) && <div className="actions">
+        {(!confirming || canRetryWhileChecking || widget) && <button className="primary" disabled={Boolean(widget)} onClick={start}>{widget === 'opening' ? 'Opening Dojah…' : widget ? 'Dojah verification open…' : 'Start verification'}</button>}
+        {state?.status === 'pending' && !confirming && <button type="button" disabled={Boolean(widget)} onClick={retry}>Check status</button>}
+      </div>}
+    </>}
+  </VerificationScreen>
 }
 
 export function ApiSalarySetup({ onReady }) {
@@ -124,20 +154,20 @@ export function ApiSalarySetup({ onReady }) {
       remote.retry()
       onReady?.()
     } catch (cause) {
-      setError(cause.message)
+      setError([502, 503].includes(cause.status) ? 'The payment sandbox is unavailable. Your verification is still complete. You can create wallets and split rules while you wait, then try account setup again.' : cause.message)
       remote.retry()
     } finally {
       setOrdering(false)
     }
   }
+  const provider = status?.provider === 'hepaid' ? 'HePaid' : status ? 'Paystack' : 'Payment provider'
   return <Dialog title="Salary Account Setup" className="setup-dialog" onClose={() => navigate('/dashboard')}>
-    <p className="actions"><Landmark size={20}/> {status?.provider === 'hepaid' ? 'HePaid' : status ? 'Paystack' : 'Payment provider'} test environment</p>
-    <p className="muted">{status?.provider === 'hepaid' ? 'Use the Monnify Bank Simulator for a test deposit.' :
-      status ? 'Use the Paystack demo bank to send a test deposit to this account.' : 'Salary credits require provider confirmation.'}</p>
+    <p className="actions"><Landmark size={20}/> {provider} test environment</p>
+    <p className="muted">{status?.provider === 'hepaid' && status.account ? 'Test deposits depend on the availability of the Monnify simulator. Salary credits require provider confirmation.' : 'Use test data only. Salary credits require provider confirmation.'}</p>
     {!status ? <ApiCollectionStatus result={remote} label="salary account status"/> :
       !verification.items ? <ApiCollectionStatus result={verification} label="verification status"/> :
-      !verification.items.financially_eligible ? <><p>Complete Nigerian identity and liveness verification to set up an account.</p><Link className="button primary" to="/verification">Complete Verification</Link></> :
-      status.account ? <><Status>Ready</Status><dl aria-label="Paystack test account">
+      !verification.items.financially_eligible ? <><p>Complete identity verification in Dojah to set up a test account.</p><Link className="button primary" to="/verification">Verify identity</Link></> :
+      status.account ? <><Status>Ready</Status><dl aria-label={provider + ' test account'}>
         <div className="between"><dt>Bank</dt><dd>{status.account.bank_name}</dd></div>
         <div className="between"><dt>Account Name</dt><dd>{status.account.account_name}</dd></div>
         <div className="between"><dt>Account Number</dt><dd>{status.account.account_number}</dd></div>
@@ -150,6 +180,6 @@ export function ApiSalarySetup({ onReady }) {
         <label>Test Phone Number<input type="tel" name="phone" required pattern="[+]234[0-9]{10}" placeholder="+234 followed by 10 digits"/></label>
         <button className="primary" disabled={ordering}>{ordering ? 'Requesting Test Account…' : 'Provision Test Account'}</button>
       </form>}
-    {error && <p className="error" role="alert">{error}</p>}
+    {error && <><p className="error" role="alert">{error}</p><Link to="/setup/checklist">Back to setup checklist</Link></>}
   </Dialog>
 }
