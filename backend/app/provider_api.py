@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .api import Database, User, ensure_profile
+from .notifications import remember_notification_email
 from .hepaid import HePaid
 from .ledger import ExecutionError, record_confirmed_salary
 from .models import Profile
@@ -41,6 +42,8 @@ def identity_status(profile, attempt) -> dict:
 
 @router.get("/identity-verification")
 def get_identity_verification(user: User, session: Database):
+    remember_notification_email(session, user)
+    session.commit()
     return identity_status(session.get(Profile, user.id), current_attempt(session, user.id))
 
 
@@ -57,6 +60,7 @@ def start_identity_verification(request: Request, user: User, session: Database)
     if missing:
         raise HTTPException(503, "Dojah sandbox verification is not configured. Set " + ", ".join(missing) + ".")
     ensure_profile(session, user.id)
+    remember_notification_email(session, user)
     profile = lock_profile(session, user.id)
     if profile.financially_eligible:
         raise HTTPException(409, "This profile is already eligible.")
@@ -196,10 +200,12 @@ def provision_salary_account(payload: ProvisionRequest, request: Request, user: 
     profile = session.scalar(select(Profile).where(Profile.id == user.id).with_for_update())
     if not profile or not profile.financially_eligible:
         raise HTTPException(403, "Complete identity and liveness verification to set up a salary account.")
+    remember_notification_email(session, user)
     settings = request.app.state.settings
     if settings.salary_payment_provider == "hepaid":
         existing = session.get(HePaidSalaryAccount, user.id)
         if existing is not None:
+            session.commit()
             return salary_account_status(profile, existing, provider="hepaid")
         if not user.email or not user.email_confirmed:
             raise HTTPException(403, "Confirm your Supabase email before setting up a salary account.")
@@ -221,6 +227,7 @@ def provision_salary_account(payload: ProvisionRequest, request: Request, user: 
         return salary_account_status(profile, saved, provider="hepaid")
     account = session.get(SalaryAccount, user.id)
     if account and account.status == "ready":
+        session.commit()
         return salary_account_status(profile, account)
     if not user.email or not user.email_confirmed:
         raise HTTPException(403, "Confirm your Supabase email before setting up a salary account.")

@@ -9,9 +9,12 @@ def bearer(token="alice-token"):
     return {"Authorization": f"Bearer {token}"}
 
 
-@pytest.mark.parametrize("path, method", [(ME, "GET"), (WALLETS, "GET"), (WALLETS, "POST")])
+@pytest.mark.parametrize("path, method", [
+    (ME, "GET"), (WALLETS, "GET"), (WALLETS, "POST"),
+    (f"{WALLETS}/00000000-0000-0000-0000-000000000001", "PUT"),
+])
 def test_missing_authentication(api_client, path, method):
-    response = api_client.request(method, path, json=VALID if method == "POST" else None)
+    response = api_client.request(method, path, json=VALID if method in ("POST", "PUT") else None)
     assert response.status_code == 401
     assert response.headers["WWW-Authenticate"] == "Bearer"
 
@@ -92,3 +95,23 @@ def test_two_users_have_isolated_wallets(postgres_client, users):
     assert postgres_client.get(WALLETS, headers=alice).json() == [first.json()]
     assert postgres_client.get(WALLETS, headers=bob).json() == [second.json()]
     assert postgres_client.get(ME, headers=bob).json()["id"] == str(users["bob-token"])
+
+
+@pytest.mark.parametrize("changed", [
+    {"name": " "}, {"category": "Unknown"}, {"target_kobo": -1}, {"color": "invalid"},
+    {"balance_kobo": 1}, {"owner_id": "browser-supplied"},
+])
+def test_update_wallet_rejects_invalid_input(postgres_client, changed):
+    wallet = postgres_client.post(WALLETS, headers=bearer(), json=VALID).json()
+    response = postgres_client.put(f"{WALLETS}/{wallet['id']}", headers=bearer(), json={**VALID, **changed})
+    assert response.status_code == 422
+    assert postgres_client.get(WALLETS, headers=bearer()).json() == [wallet]
+
+
+def test_update_wallet_rejects_other_user(postgres_client):
+    wallet = postgres_client.post(WALLETS, headers=bearer(), json=VALID).json()
+    response = postgres_client.put(
+        f"{WALLETS}/{wallet['id']}", headers=bearer("bob-token"), json={**VALID, "name": "Forbidden"},
+    )
+    assert response.status_code == 404
+    assert postgres_client.get(WALLETS, headers=bearer()).json() == [wallet]

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from .allocation import allocate
 from .ledger_models import BeneficiaryPayout, LedgerAccount, LedgerMovement, SalaryCredit, SplitOutcome, SplitRun
 from .models import MAX_TARGET_KOBO, SCHEMA, Beneficiary, Profile, SplitRule, Wallet
+from .notifications import record_notification
 from .provider_models import HePaidSalaryAccount
 
 entries = table(
@@ -159,6 +160,8 @@ def execute_split(session: Session, owner_id: UUID, pay_cycle: date, trigger: st
             session.add(BeneficiaryPayout(outcome_id=outcome_id, owner_id=owner_id, product_id=hepaid_account.product_id,
                                           destination=destinations[rule.beneficiary_id]))
     session.flush()
+    record_notification(session, owner_id, "split_completed", run.id, "Salary split completed",
+                        "Your salary split finished. View your history for postings and any skipped or pending allocations.")
     return run
 
 

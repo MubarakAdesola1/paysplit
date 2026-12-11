@@ -168,3 +168,15 @@ The split posts wallet allocations and sets aside each eligible beneficiary amou
 ### ZeptoMail check
 
 TLS on the documented SMTP server succeeds. The supplied Mail Agent credentials return SMTP AUTH `535`, before a sender or recipient is submitted. In ZeptoMail, open the intended **Mail Agent → SMTP/API → SMTP** and provision or copy its current SMTP username and password for a new authentication test. Verify the sender domain and target a test inbox when checking delivery. PaySplit has no verified completed-split or failed-transfer email delivery. [ZeptoMail setup](https://www.zoho.com/cpaas/articles/smtp-configuration.html)
+
+### Split and payout notifications
+
+Apply migration `20261211_0006` for the owner-scoped notification feed and email queue. Completed splits and provider-confirmed payout failures appear under the notification bell. Notification emails go to the address confirmed by Supabase Auth.
+
+For Mailtrap testing, open **Email Testing → Sandboxes → Integration → SMTP** and set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `SMTP_FROM_EMAIL` in the ignored backend environment. Use `SMTP_SECURITY=starttls` for STARTTLS or `ssl` for implicit TLS. Restart FastAPI to start the email worker. The feed works with SMTP disabled. [Mailtrap SMTP sandbox setup](https://docs.mailtrap.io/email-sandbox/setup/sandbox-smtp-integration)
+
+Run `python -m pytest -q tests/test_hepaid.py` against the migrated disposable PostgreSQL database to replay the split and failed payout fixtures. This test captures both emails in a local SMTP inbox. Provider delivery through Mailtrap or ZeptoMail requires its own configured check.
+
+### Read-only administration
+
+Set `ADMIN_USER_IDS` in the backend environment to a comma-separated list of confirmed Supabase Auth user UUIDs and restart FastAPI. An empty list denies administrator access. Use the existing `/admin/signin` screen with the administrator's Supabase account. The API checks the verified user UUID on every admin request. The directory lists profiles registered in PaySplit, and execution history shows the latest 50 runs. Account numbers are returned as last four digits, email addresses are masked, and KYC responses contain status only.

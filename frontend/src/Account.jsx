@@ -3,7 +3,7 @@ import { ApiVerification, VerificationScreen } from './ProviderSetup.jsx'
 import { useVerification, verificationLabel } from './VerificationState.jsx'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Bell, ChevronRight, CircleUserRound, KeyRound, Laptop, ShieldCheck, Wallet } from 'lucide-react'
+import { ArrowLeft, Bell, ChevronRight, CircleUserRound, Copy, Fingerprint, KeyRound, Laptop, LogOut, ShieldCheck, Trash2, Wallet } from 'lucide-react'
 import { account, mask, money, salaryInfo, walletBalance } from './demo.js'
 import { Dialog, Next, PageTitle, Status, useCustomerSession, useDemo } from './shared.jsx'
 import { DestinationIcon } from './Dashboard.jsx'
@@ -30,16 +30,21 @@ export function Settings() {
   const remoteWallets = useApiWallets(walletApiMode)
   const navigate = useNavigate()
   const displayName = walletApiMode ? user?.user_metadata?.full_name || user?.email || 'Your profile' : state.profile.name
-  const [name, setName] = useState(walletApiMode ? user?.user_metadata?.full_name ?? '' : state.profile.name)
+  const name = walletApiMode ? user?.user_metadata?.full_name ?? '' : state.profile.name
   const [saved, setSaved] = useState('')
   const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
   const [signOutError, setSignOutError] = useState('')
+  const [showDelete, setShowDelete] = useState(false)
+  const [copied, setCopied] = useState(false)
   async function saveProfile(event) {
     event.preventDefault()
     setSaved('')
     setSaveError('')
-    const fullName = name.trim()
+    const data = new FormData(event.currentTarget)
+    const first = data.get('first')?.trim()
+    const last = data.get('last')?.trim()
+    const fullName = [first, last].filter(Boolean).join(' ')
     if (!fullName) return setSaveError('Enter a display name.')
     if (!walletApiMode) {
       update(previous => ({ ...previous, profile: { ...previous.profile, name: fullName } }))
@@ -48,7 +53,7 @@ export function Settings() {
     }
     setSaving(true)
     try {
-      const { error } = await walletAuth.auth.updateUser({ data: { full_name: fullName } })
+      const { error } = await walletAuth.auth.updateUser({ data: { full_name: fullName, first_name: first, last_name: last } })
       if (error) throw error
       setSaved('Profile updated.')
     } catch (error) {
@@ -78,7 +83,26 @@ export function Settings() {
   const demoAccount = state.salaryAccount ?? account
   const income = salaryInfo(state)
   const wallets = walletApiMode ? remoteWallets.items ?? [] : state.destinations.filter(item => item.type === 'wallet')
-  return <div className="page"><PageTitle title="Profile & Settings"/><p className="crumb"><Link to="/dashboard">Dashboard</Link> / Profile &amp; Settings</p>
+  const profileId = walletApiMode ? user?.id : 'USER0842196'
+  const [firstName, ...lastNames] = name.split(' ')
+  const menuLink = ([to, label, Icon]) => <Link to={to} key={to}><Icon size={20} aria-hidden="true"/><span>{label}</span><ChevronRight size={17} aria-hidden="true"/></Link>
+  return <div className="page profile-page"><div className="profile-desktop-header"><PageTitle title="Profile & Settings"/><p className="crumb"><Link to="/dashboard">Dashboard</Link> / Profile &amp; Settings</p></div>
+    <section className="profile-mobile" aria-label="Profile settings">
+      <header><Link className="icon-button" to="/dashboard" aria-label="Back to Dashboard"><ArrowLeft size={18}/></Link><h1>Profile</h1></header>
+      <div className="profile-mobile-card"><Link className="profile-mobile-person" to="/settings/personal"><CircleUserRound size={42}/><span><strong>{displayName}</strong><small>{user?.email || 'Demo customer'}</small></span><ChevronRight size={17}/></Link>
+        <div className="actions profile-id"><span>Account ID</span><code>{walletApiMode ? profileId?.slice(0, 8).toUpperCase() : profileId}</code><button type="button" className="icon-button bare" aria-label="Copy account ID" disabled={!profileId} onClick={async () => {
+          try { await navigator.clipboard.writeText(profileId); setCopied(true) } catch { setCopied(false) }
+        }}><Copy size={16}/></button>{copied && <small role="status">Copied</small>}</div>
+      </div>
+      <h2>Main</h2><nav aria-label="Main profile settings" className="profile-mobile-card profile-mobile-menu">{[
+        ['/settings/account', 'Account Details', Wallet], ['/settings/notifications', 'Notification Preference', Bell]
+      ].map(menuLink)}</nav>
+      <h2>Security</h2><nav aria-label="Security settings" className="profile-mobile-card profile-mobile-menu">{[
+        ['/settings/password', 'Change Password', KeyRound], ['/settings/two-factor', '2 Factor Authentication', ShieldCheck], ['/settings/devices', 'Device Management', Laptop]
+      ].map(menuLink)}<label><Fingerprint size={20} aria-hidden="true"/><span>Biometrics</span><input type="checkbox" role="switch" aria-label="Biometrics unavailable" disabled/></label></nav>
+      <h2>Actions</h2><div className="profile-mobile-card profile-mobile-menu profile-mobile-actions"><button onClick={signOut}><LogOut size={20}/> Logout</button><button onClick={() => setShowDelete(true)}><Trash2 size={20}/> Delete Account</button></div>
+      {signOutError && <p className="error" role="alert">{signOutError}</p>}
+    </section>
     <div className="panel settings-grid">
       <aside><section className="settings-section pale"><div className="actions"><CircleUserRound size={36}/>
         <div><h2>{displayName}</h2><Status>{walletApiMode ? verificationLabel(verification) : state.profile.verified ? 'Verified' : 'Unverified'}</Status></div></div>
@@ -90,24 +114,28 @@ export function Settings() {
         <nav className="profile-menu" aria-label="Profile sections">{[
           ['/settings/account', 'Account Details', Wallet], ['/verification', 'Profile Verification', ShieldCheck],
           ['/settings/notifications', 'Notification Preference', Bell], ['/settings/password', 'Change Password', KeyRound],
-          ['/settings/devices', 'Device Management', Laptop], ['/setup/checklist', 'Setup Checklist', Wallet]
+          ['/settings/devices', 'Device Management', Laptop]
         ].map(([path, label, Icon]) => <Link to={path} key={path}><Icon size={18}/><span>{label}</span><ChevronRight size={17}/></Link>)}</nav>
         <form className="settings-section" onSubmit={saveProfile}>
-          <h2>Personal Details</h2><label>Display Name<input required maxLength={45} value={name} onChange={event => { setName(event.target.value); setSaved('') }}/></label>
-          {user?.email && <p className="muted">{user.email}</p>}<button className="primary" disabled={saving}>{saving ? 'Saving…' : 'Save Profile'}</button>{saveError && <p className="error" role="alert">{saveError}</p>}{saved && <p role="status">{saved}</p>}
+          <h2>Personal Details</h2><div className="form-grid two"><label>First name<input name="first" required maxLength={35} defaultValue={firstName}/></label><label>Last name<input name="last" maxLength={35} defaultValue={lastNames.join(' ')}/></label>
+          <label>Email address<input type={walletApiMode ? 'email' : 'text'} value={user?.email ?? 'Demo account'} readOnly/></label><label>Phone number<input type="tel" value={user?.phone || ''} placeholder="Unavailable" readOnly/></label></div>
+          <button className="primary" disabled={saving}>{saving ? 'Saving…' : 'Save Profile'}</button>{saveError && <p className="error" role="alert">{saveError}</p>}{saved && <p role="status">{saved}</p>}
         </form>
-        {!walletApiMode && <section className="settings-section"><h2>Salary Income Source</h2><div className="detail-grid"><div><small className="muted">Employer</small><p>{income.employer || '—'}</p></div><div><small className="muted">Monthly Salary Amount</small><p>{money(income.amount)}</p></div><div><small className="muted">Expected Payday of Month</small><p>{income.payday}</p></div></div><Link to="/setup">Configure Salary Partitions <Next/></Link></section>}
+        <section className="settings-section"><h2>Salary Income Source</h2><div className="detail-grid"><div><small className="muted">Employer</small><p>{walletApiMode ? 'Unavailable' : income.employer || '—'}</p></div><div><small className="muted">Monthly Salary Amount</small><p>{walletApiMode ? '—' : money(income.amount)}</p></div><div><small className="muted">Expected Payday of Month</small><p>{walletApiMode ? '—' : income.payday}</p></div></div><Link to="/setup">Configure Salary Partitions <Next/></Link></section>
         <section className="settings-section"><h2>Notifications</h2><label className="toggle between">In-app Split Notifications<input type="checkbox" role="switch" checked={state.profile.alerts} onChange={event => { const alerts = event.target.checked; update(previous => ({ ...previous, profile: { ...previous.profile, alerts } })) }}/></label></section>
         <section className="settings-section"><h2>Security</h2><div className="actions"><Link className="button" to="/settings/password">{walletApiMode ? 'Change Password' : 'Change Demo Password'}</Link><button onClick={signOut}>Sign Out</button></div>{signOutError && <p role="alert" className="error">{signOutError}</p>}</section>
       </div>
     </div>
+    {showDelete && <Dialog title="Delete Account" onClose={() => setShowDelete(false)}><p>Account deletion is currently unavailable from PaySplit.</p><button onClick={() => setShowDelete(false)}>Cancel</button></Dialog>}
   </div>
 }
 
-const settingsTitles = { account: 'Account Details', notifications: 'Notification Preference', password: 'Change Password', devices: 'Device Management' }
+const settingsTitles = { account: 'Account Details', personal: 'Personal Details', notifications: 'Notification Preference', password: 'Change Password', devices: 'Device Management', 'two-factor': '2 Factor Authentication' }
 export function AccountSettings() {
   const { section } = useParams()
   const { state, update } = useDemo()
+  const { user } = useCustomerSession()
+  const verification = useVerification()
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -119,6 +147,8 @@ export function AccountSettings() {
   return <div className="page account-subpage"><PageTitle title={title}/><Link className="back" to="/settings"><ArrowLeft size={17}/> Profile &amp; Settings</Link>
     <section className="panel form-panel">
       {section === 'account' && <><h2>Salary Account</h2>{walletApiMode ? <Link className="button primary" to="/setup">View Test Salary Account</Link> : <><p className="muted">Fictional demo account</p><dl>{[['Account Holder', state.profile.name], ['Bank', demoAccount.bank], ['Account Number', mask(demoAccount.lastFour)]].map(([label, value]) => <div className="between" key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><Link className="button primary" to="/setup">Configure Salary Account</Link></>}</>}
+      {section === 'personal' && <><dl><div className="between"><dt>Name</dt><dd>{walletApiMode ? user?.user_metadata?.full_name ?? '—' : state.profile.name}</dd></div><div className="between"><dt>Email</dt><dd>{user?.email ?? 'Demo account'}</dd></div><div className="between"><dt>Verification</dt><dd><Status>{walletApiMode ? verificationLabel(verification) : state.profile.verified ? 'Verified' : 'Unverified'}</Status></dd></div></dl><Link className="button" to="/verification">Profile Verification</Link></>}
+      {section === 'two-factor' && <p>Two-factor authentication setup is currently unavailable in PaySplit.</p>}
       {section === 'notifications' && <><h2>Notifications</h2>{(walletApiMode ? [['alerts', 'In-app notifications']] : [['alerts', 'Push notifications'], ['emailAlerts', 'Email alerts'], ['smsAlerts', 'SMS alerts']]).map(([key, label]) => <label className="toggle between" key={key}>{label}<input type="checkbox" role="switch" checked={state.profile[key] ?? false} onChange={event => { const checked = event.target.checked; update(previous => ({ ...previous, profile: { ...previous.profile, [key]: checked } })) }}/></label>)}<p className="muted">{walletApiMode ? 'This browser stores your in-app preference. Email and SMS delivery settings are unavailable.' : 'Preferences apply to the demo. No messages are sent.'}</p></>}
       {section === 'password' && <form onSubmit={async event => {
         event.preventDefault()

@@ -2,6 +2,10 @@ import hashlib
 import hmac
 import json
 import os
+from email import policy
+from email.parser import BytesParser
+from socketserver import StreamRequestHandler, TCPServer
+from threading import Thread
 from time import time
 from uuid import UUID, uuid4
 
@@ -12,6 +16,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.models import Beneficiary
+from app.config import Settings
+from app.notifications import deliver_notifications
 from conftest import make_client
 from test_provider_sandbox import ALICE, BOB, DOJAH_SECRET, NAMES, WIDGET, identity_event, send_event
 
@@ -109,6 +115,40 @@ def webhook(api, kind, data, *, signed=True):
     return api.post("/api/v1/webhooks/hepaid", content=body, headers={"HePaid-Signature": f"t={stamp},v1={digest}"})
 
 
+@pytest.fixture
+def smtp_inbox():
+    messages = []
+
+    class Inbox(StreamRequestHandler):
+        def handle(self):
+            self.wfile.write(b"220 fixture ESMTP\r\n")
+            for line in self.rfile:
+                command = line.strip().upper()
+                if command == b"DATA":
+                    self.wfile.write(b"354 End with a single dot\r\n")
+                    body = bytearray()
+                    for data in self.rfile:
+                        if data == b".\r\n":
+                            break
+                        body.extend(data)
+                    messages.append(BytesParser(policy=policy.default).parsebytes(body))
+                elif command == b"QUIT":
+                    self.wfile.write(b"221 Bye\r\n")
+                    return
+                self.wfile.write(b"250 OK\r\n")
+
+    with TCPServer(("127.0.0.1", 0), Inbox) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield Settings(_env_file=None, smtp_host="127.0.0.1", smtp_port=server.server_address[1],
+                           smtp_security="plain", smtp_from_email="notifications@example.test",
+                           smtp_username="", smtp_password=None), messages
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def test_hepaid_salary_setup_reuses_provider_account(hepaid_app):
     api, sandbox = hepaid_app
     verify_profile(api)
@@ -122,7 +162,7 @@ def test_hepaid_salary_setup_reuses_provider_account(hepaid_app):
 
 
 @pytest.mark.parametrize("terminal", ["Succeeded", "Failed", "Reversed"])
-def test_hepaid_confirmed_deposit_and_payout_retry(hepaid_app, terminal):
+def test_hepaid_confirmed_deposit_and_payout_retry(hepaid_app, terminal, smtp_inbox):
     api, sandbox = hepaid_app
     verify_profile(api)
     provision(api)
@@ -143,6 +183,7 @@ def test_hepaid_confirmed_deposit_and_payout_retry(hepaid_app, terminal):
     assert webhook(api, "virtual_account.credited", {**data, "virtualAccount": {"id": str(uuid4())}}).status_code == 422
     assert webhook(api, "virtual_account.credited", data).status_code == 422
     assert api.get("/api/v1/salary-credits", headers=ALICE).json() == []
+    assert api.get("/api/v1/notifications", headers=ALICE).json() == []
     assert sandbox.transfer_creates == 0
 
     sandbox.confirmed = True
@@ -153,14 +194,40 @@ def test_hepaid_confirmed_deposit_and_payout_retry(hepaid_app, terminal):
     assert webhook(api, "virtual_account.credited", data).json() == first.json()
     run = f"/api/v1/split-runs/{run_id}"
     assert api.get(run, headers=ALICE).json()["outcomes"][0]["payout_status"] == "pending"
+    notifications = "/api/v1/notifications"
+    split_notice, = api.get(notifications, headers=ALICE).json()
+    assert split_notice["kind"] == "split_completed" and split_notice["source_id"] == run_id
     assert api.post(run + "/reconcile", headers=BOB).status_code == 404
     if terminal == "Reversed":
         sandbox.transfer_result["status"] = "Succeeded"
         assert api.post(run + "/reconcile", headers=ALICE).json()["outcomes"][0]["payout_status"] == "succeeded"
     sandbox.transfer_result["status"] = terminal
     assert webhook(api, "transfer." + terminal.lower(), sandbox.transfer_result).status_code == 200
+    notices = api.get(notifications, headers=ALICE).json()
+    assert {notice["kind"] for notice in notices} == (
+        {"split_completed", "payout_failed"} if terminal == "Failed" else {"split_completed"}
+    )
+    assert api.get(notifications, headers=BOB).json() == []
+    assert api.get(notifications).status_code == 401
+    if terminal == "Failed":
+        settings, messages = smtp_inbox
+        deliver_notifications(api.app.state.engine, settings, limit=1000)
+        accepted_ids = {f"<{notice['id']}@notifications.paysplit>" for notice in notices}
+        delivered = [mail for mail in messages if mail["Message-ID"] in accepted_ids]
+        assert len(delivered) == 2
+        assert {mail["Subject"] for mail in delivered} == {
+            "PaySplit: Salary split completed", "PaySplit: Beneficiary payout failed",
+        }
+        assert all(mail["To"] == "alice-token@example.test" for mail in delivered)
+        assert any("returned to your salary balance" in mail.get_content() for mail in delivered)
+        assert webhook(api, "virtual_account.credited", data).json() == first.json()
+        assert webhook(api, "transfer.failed", sandbox.transfer_result).status_code == 200
     for _ in range(2):
         assert api.post(run + "/reconcile", headers=ALICE).json()["outcomes"][0]["payout_status"] == terminal.lower()
+    assert api.get(notifications, headers=ALICE).json() == notices
+    if terminal == "Failed":
+        deliver_notifications(api.app.state.engine, settings, limit=1000)
+        assert [mail for mail in messages if mail["Message-ID"] in accepted_ids] == delivered
     assert sandbox.transfer_creates == 1
     credits = api.get("/api/v1/salary-credits", headers=ALICE).json()
     assert len(credits) == 1 and credits[0]["run_id"] == run_id and credits[0]["salary_kobo"] == 59_900_000

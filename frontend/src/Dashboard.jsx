@@ -2,14 +2,14 @@ import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Activity, Bell, ChevronRight, Eye, EyeOff, Plane, Plus, Upload, Wallet } from 'lucide-react'
 import { account, activePlan, availableBalance, chartMonths, mask, money, ruleAmount, salaryEstimate, salaryInfo, walletBalance } from './demo.js'
-import { Dialog, Empty, Next, PageTitle, Status, useDemo } from './shared.jsx'
+import { Dialog, Empty, Next, PageTitle, Status, useCustomerSession, useDemo } from './shared.jsx'
 import { walletColors } from './AllocationFields.jsx'
 import { SalarySetup } from './SalarySetup.jsx'
-import { exportLedger, Ledger } from './Transactions.jsx'
+import { Ledger, StatementExport } from './Transactions.jsx'
 import { ApiCollectionStatus } from './Destinations.jsx'
 import { useApiCollection, useApiWallets } from './useApiWallets.js'
 import { useVerification } from './VerificationState.jsx'
-import { listTransactionHistory, providerApi, walletApiMode } from './walletApi.js'
+import { listNotifications, listTransactionHistory, providerApi, splitRuleApi, walletApiMode } from './walletApi.js'
 
 const alerts = [
   ['Your salary split plan is ready for review.', '/rules'],
@@ -24,7 +24,7 @@ const confirmedSalary = row => row.destinationType === 'salary' && row.name === 
 const settledAllocation = row => row.posted && row.name !== 'Ledger reversal' && ['wallet', 'beneficiary'].includes(row.destinationType)
 const amountFor = (rows, filter) => rows.filter(filter).reduce((sum, row) => sum + row.amount, 0)
 
-function CashFlow({ state, history }) {
+function CashFlow({ state, history, linked = false }) {
   const [range, setRange] = useState(9)
   const [selected, setSelected] = useState(null)
   const today = new Date()
@@ -44,7 +44,7 @@ function CashFlow({ state, history }) {
   })
   const max = Math.max(100000, ...months.flatMap(month => [month.wallet, month.beneficiary]))
   const selectedMonth = months.find(month => month.key === (selected ?? (history ? months.at(-1)?.key : '2026-11')))
-  return <section className="cash-flow"><h2>Salary Allocation &amp; Split Cash Flow</h2>
+  return <section className="cash-flow"><h2>{linked ? <Link to="/analytics">Salary Allocation &amp; Split Cash Flow</Link> : 'Salary Allocation & Split Cash Flow'}</h2>
     <div className="between chart-head"><strong className="amount">{money(history ? amountFor(history, row => settledAllocation(row) && months.some(month => row.date.startsWith(month.key))) : salaryEstimate(state))}</strong><div className="actions"><span className="chart-key">Wallets</span><span className="chart-key black">Beneficiaries</span><select aria-label="Cash flow date range" value={range} onChange={event => { setRange(Number(event.target.value)); setSelected(null) }}><option value={9}>{history ? 'Last 9 months' : 'Apr – Dec 2026'}</option><option value={3}>{history ? 'Last 3 months' : 'Oct – Dec 2026'}</option></select></div></div>
     <div className="chart"><div className="chart-axis" aria-hidden="true"><span>{money(max)}</span><span>{money(max / 2)}</span><span>₦0</span><span>−{money(max / 2)}</span><span>−{money(max)}</span></div>
       <div className="chart-bars" style={{ '--columns': months.length }}>{months.map(month => <button type="button" key={month.key} className={'chart-bar ' + (selectedMonth?.key === month.key ? 'selected' : '')} aria-pressed={selectedMonth?.key === month.key} aria-label={month.label + ' ' + month.key.slice(0, 4) + ', wallets ' + money(month.wallet) + ', beneficiaries ' + money(month.beneficiary)} onClick={() => setSelected(month.key)}>
@@ -60,6 +60,10 @@ function SalaryPartition({ state }) {
   const allocation = plan.reduce((sum, rule) => sum + ruleAmount(rule, salary), 0)
   const walletIds = new Set(state.destinations.filter(item => item.type === 'wallet').map(item => item.id))
   const walletAllocation = plan.filter(rule => walletIds.has(rule.destinationId)).reduce((sum, rule) => sum + ruleAmount(rule, salary), 0)
+  return <Partition salary={salary} allocation={allocation} walletAllocation={walletAllocation}/>
+}
+
+function Partition({ salary, allocation, walletAllocation }) {
   const walletArc = salary ? Math.min(100, walletAllocation / salary * 100) : 0
   const splitArc = salary ? Math.min(100, allocation / salary * 100) : 0
   const remainder = salary - allocation
@@ -72,43 +76,74 @@ export function Dashboard({ setup = false }) {
   return walletApiMode ? <ApiDashboard setup={setup}/> : <DemoDashboard setup={setup}/>
 }
 
+function SalarySummary({ children }) {
+  const track = useRef(null)
+  const [selected, setSelected] = useState(0)
+  const labels = ['Salary Account Balance', 'Split Allocation', 'Total in Wallets', 'Expected Next Split Run']
+  const cardOffset = index => {
+    const cards = track.current.querySelectorAll('.salary-card, .metric')
+    return cards[index].offsetLeft - cards[0].offsetLeft
+  }
+  function update(event) {
+    const left = event.currentTarget.scrollLeft
+    const nearest = labels.reduce((best, _, index) => Math.abs(cardOffset(index) - left) < Math.abs(cardOffset(best) - left) ? index : best, 0)
+    setSelected(nearest)
+  }
+  return <><section className="summary-grid" aria-label="Salary summary" ref={track} onScroll={update}>{children}</section>
+    <div className="metric-pager" aria-label="Salary metrics">{labels.map((name, index) => <button key={name} type="button" aria-label={'Show ' + name} aria-pressed={selected === index} onClick={() => track.current.scrollTo({ left: cardOffset(index), behavior: 'auto' })}/>)}</div></>
+}
+
 function ApiDashboard({ setup }) {
   const { items: verification } = useVerification()
+  const { user } = useCustomerSession()
   const balance = useApiCollection(true, providerApi.salaryBalance)
   const account = useApiCollection(true, providerApi.salaryAccount)
   const wallets = useApiWallets(true)
   const history = useApiCollection(true, listTransactionHistory)
+  const savedRules = useApiCollection(true, splitRuleApi.list)
   const details = account.items?.account
   const [hidden, setHidden] = useState(false)
+  const today = new Intl.DateTimeFormat('en-NG', { dateStyle: 'full' }).format(new Date())
+  const name = user?.user_metadata?.first_name
+  const latestSalary = history.items?.find(confirmedSalary)?.amount ?? 0
+  const activeRules = savedRules.items?.filter(rule => rule.status === 'active') ?? []
+  const allocation = activeRules.reduce((sum, rule) => sum + ruleAmount(rule, latestSalary), 0)
+  const walletIds = new Set(wallets.items?.map(wallet => wallet.id))
+  const walletAllocation = activeRules.filter(rule => walletIds.has(rule.destinationId)).reduce((sum, rule) => sum + ruleAmount(rule, latestSalary), 0)
+  const notifications = useApiCollection(true, listNotifications)
+  const recent = notifications.items?.[0]
   return <>
     <section className="hero dashboard-hero">
-      <div className="greeting"><h1>Dashboard</h1><p>PaySplit test ledger</p></div>
-      <div className="actions hero-actions"><Link className="button hero-export" to="/analytics">Analytics</Link><Link className="button hero-export" to="/setup/checklist">Setup Checklist</Link><Link className="button primary" to="/destinations/wallets/new"><Plus size={17}/> Create Wallet</Link></div>
+      <div className="greeting"><h1>{name ? `Hello, ${name}!` : 'Dashboard'}</h1><p>{today}</p></div>
+      <div className="notification-stack"><div className="notification-card"><div className="between"><span className="actions"><Bell size={16}/> Notification</span><Link to="/notifications">View <Next/></Link></div><p>{recent ? recent.name : 'Your latest PaySplit notifications will appear here.'}</p></div></div>
+      <div className="actions hero-actions"><StatementExport className="hero-export" disabled={!history.items?.some(row => row.posted)} rows={history.items} testLedger>Export <Upload size={17}/></StatementExport><Link className="button primary" to="/destinations/wallets/new"><Plus size={17}/> Create Wallet</Link></div>
     </section>
     <div className="dashboard-body">
-      {account.items && verification && !details && <section className="onboarding between"><div><strong>Set Up Your Test Salary Account</strong>
-        <p>{verification.financially_eligible ? 'Set up a test collection account for provider-confirmed deposits.' : 'Complete one identity verification session in Dojah.'}</p></div>
-        <Link className="button primary" to={verification.financially_eligible ? '/setup' : '/verification'}>{verification.financially_eligible ? 'Salary Setup' : 'Verify identity'} <Next/></Link>
+      {verification && !verification.financially_eligible && <section className="onboarding between"><div><strong>Complete Onboarding</strong>
+        <p>Verify your account to unlock splitting and get a dedicated account number.</p></div>
+        <Link className="button primary" to="/verification">Complete Verification <Next/></Link>
       </section>}
-      <section className="summary-grid" aria-label="Salary summary">
-        <div className="salary-card"><h2>Posted Salary Balance</h2>
+      <SalarySummary>
+        <div className="salary-card"><h2>Salary Account Balance</h2>
           {balance.items ? <div className="balance-line"><strong>{hidden ? '₦••••••' : money(balance.items.balance_kobo / 100)}</strong><button className="icon-button bare" aria-label={hidden ? 'Show balance' : 'Hide balance'} onClick={() => setHidden(value => !value)}>{hidden ? <EyeOff/> : <Eye/>}</button></div> :
             <ApiCollectionStatus result={balance} label="salary balance"/>}
-          {account.items ? <div className="actions muted">{details && <span>{mask(details.account_number.slice(-4))} · {details.bank_name}</span>}<Link to="/setup">{details ? 'View Account Details' : 'Salary Setup'}</Link></div> :
+          {account.items ? <div className="actions muted">{details && <span>{mask(details.account_number.slice(-4))} · {details.bank_name}</span>}<Link to="/setup">{details ? 'View Account Details' : 'Configure'}</Link></div> :
             <ApiCollectionStatus result={account} label="salary account"/>}
         </div>
-        <div className="metric"><span>Total in Wallets</span>
-          {wallets.items ? <><strong>{money(wallets.items.reduce((sum, wallet) => sum + wallet.balance, 0))}</strong><Link to="/destinations">View Wallets <Next/></Link></> :
-            <ApiCollectionStatus result={wallets} label="wallets"/>}
+        <div className="summary-metrics">
+          <Link className="metric" to="/rules"><span>Split Allocation <Next/></span><strong>{savedRules.items && latestSalary ? money(allocation) : '—'}</strong><small>{activeRules.length} Split running</small></Link>
+          <Link className="metric" to="/destinations"><span>Total in Wallets <Next/></span><strong>{wallets.items ? money(wallets.items.reduce((sum, wallet) => sum + wallet.balance, 0)) : '—'}</strong><small>{wallets.items?.filter(wallet => wallet.target).length ?? 0} Target wallets</small></Link>
+          <Link className="metric" to="/rules/execute"><span>Expected Next Split Run <Next/></span><strong>—</strong><small>Fund Status <Status>{(balance.items?.balance_kobo ?? 0) > 0 ? 'Available' : 'Unavailable'}</Status></small></Link>
         </div>
-      </section>
-      {history.items?.length > 0 && <section className="panel test-cash-flow"><CashFlow history={history.items}/></section>}
+      </SalarySummary>
       <div className="dashboard-grid">
+        {history.items ? <CashFlow history={history.items} linked/> : <section className="panel form-panel"><ApiCollectionStatus result={history} label="cash flow"/></section>}
+        <Partition salary={latestSalary} allocation={allocation} walletAllocation={walletAllocation}/>
         {history.items ? <Ledger title="Recent Activity & Splits" rows={history.items} compact testLedger/> :
           <section className="panel form-panel"><ApiCollectionStatus result={history} label="transaction history"/></section>}
         <section className="panel wallet-summary"><div className="between panel-heading"><h2>Wallets</h2><Link to="/destinations" aria-label="View wallets"><Next/></Link></div>
           {wallets.items?.length ? wallets.items.slice(0, 3).map(item => <Link className={'wallet-row ' + item.category.toLowerCase()} key={item.id} to={'/destinations/' + item.id}><DestinationIcon category={item.category} color={walletColors[item.color]}/><span><strong>{item.name}</strong><small>{item.category}</small></span><strong>{money(item.balance)}</strong></Link>) :
-            wallets.items && <Empty title="No wallets yet">Create a wallet to start saving.</Empty>}
+            wallets.items ? <Empty title="No wallets yet">Create a wallet to start saving.</Empty> : <ApiCollectionStatus result={wallets} label="wallets"/>}
         </section>
       </div>
     </div>
@@ -121,19 +156,6 @@ function DemoDashboard({ setup }) {
   const [hide, setHide] = useState(false)
   const [accountOpen, setAccountOpen] = useState(false)
   const [alert, setAlert] = useState(0)
-  const [metricIndex, setMetricIndex] = useState(0)
-  const metricTrack = useRef(null)
-  function updateMetric(event) {
-    const track = event.currentTarget
-    const width = track.firstElementChild?.getBoundingClientRect().width
-    if (width) setMetricIndex(Math.min(2, Math.round(track.scrollLeft / (width + 10))))
-  }
-  function showMetric(index) {
-    const track = metricTrack.current
-    const width = track.firstElementChild?.getBoundingClientRect().width
-    if (width) track.scrollTo({ left: (width + 10) * index, behavior: 'instant' })
-    setMetricIndex(index)
-  }
   const salary = salaryEstimate(state)
   const demoAccount = state.salaryAccount ?? account
   const plan = activePlan(state)
@@ -144,21 +166,20 @@ function DemoDashboard({ setup }) {
     <section className="hero dashboard-hero">
       <div className="greeting"><h1>Good Afternoon, {state.profile.name.split(' ')[0]}!</h1><p><strong>Wednesday,</strong> December 9th, 2026</p></div>
       <div className="notification-stack"><div className="notification-card"><div className="between"><span className="actions"><Bell size={16}/> Notification</span><Link to={state.profile.alerts ? alerts[alert][1] : '/settings'}>View <Next/></Link></div><p>{state.profile.alerts ? alerts[alert][0] : 'Split notifications are paused.'}</p><div className="dots">{state.profile.alerts && alerts.map(([label], index) => <button key={label} aria-label={'Show notification ' + (index + 1)} aria-pressed={alert === index} onClick={() => setAlert(index)}/>)}</div></div></div>
-      <div className="actions hero-actions"><Link className="button hero-export" to="/analytics">Analytics</Link><button className="hero-export" onClick={() => exportLedger(state.ledger)}>Export <Upload size={17}/></button><Link className="button primary" to="/destinations/wallets/new"><Plus size={17}/> Create Wallet</Link></div>
+      <div className="actions hero-actions"><StatementExport className="hero-export" rows={state.ledger}>Export <Upload size={17}/></StatementExport><Link className="button primary" to="/destinations/wallets/new"><Plus size={17}/> Create Wallet</Link></div>
     </section>
     <div className="dashboard-body">
-      {(!state.profile.verified || state.setupComplete === false) && <section className="onboarding between"><div><strong>Complete Onboarding</strong><p>{state.profile.verified ? 'Configure your salary, destinations, and first split rule.' : 'Complete one demo identity check to enable simulated split runs.'}</p></div><Link className="button primary" to="/setup/checklist">Setup Checklist <Next/></Link></section>}
-      <section className="summary-grid" aria-label="Salary summary">
+      {(!state.profile.verified || state.setupComplete === false) && <section className="onboarding between"><div><strong>Complete Onboarding</strong><p>{state.profile.verified ? 'Configure your salary, destinations, and first split rule.' : 'Verify your account to unlock splitting and get a dedicated account number.'}</p></div><Link className="button primary" to={state.profile.verified ? '/setup' : '/verification'}>{state.profile.verified ? 'Setup Checklist' : 'Complete Onboarding'} <Next/></Link></section>}
+      <SalarySummary>
         <div className="salary-card"><h2>Salary Account Balance</h2><div className="balance-line"><strong>{hide ? '₦••••••' : money(availableBalance(state))}</strong><button className="icon-button bare" aria-label={hide ? 'Show balance' : 'Hide balance'} onClick={() => setHide(!hide)}>{hide ? <EyeOff/> : <Eye/>}</button></div><div className="actions muted">{mask(demoAccount.lastFour)} {state.profile.name}<button className="link-button" onClick={() => setAccountOpen(true)}>View Account Details</button></div></div>
-        <div className="summary-metrics" ref={metricTrack} onScroll={updateMetric}>
+        <div className="summary-metrics">
         <Link className="metric" to="/rules"><span>Split Allocation <Next/></span><strong>{money(allocation)}</strong><small>{plan.length} Split running <em>{Math.round(salary ? allocation / salary * 100 : 0)}% of Salary</em></small></Link>
         <Link className="metric" to="/destinations"><span>Total in Wallets <Next/></span><strong>{money(walletTotal)}</strong><small>{wallets.length} Active wallets <b>{wallets.filter(item => item.target).length} Target wallets</b></small></Link>
         <Link className="metric" to="/rules/run"><span>Expected Next Split Run <Next/></span><strong>{salary ? 'Dec ' + salaryInfo(state).payday + ', 2026' : '—'}</strong><small>Fund Status <Status>{state.profile.verified && allocation > 0 && availableBalance(state) >= allocation ? 'Available' : 'Unavailable'}</Status></small></Link>
         </div>
-        <div className="metric-pager" aria-label="Salary metrics">{['Split Allocation', 'Total in Wallets', 'Expected Next Split Run'].map((name, index) => <button key={name} type="button" aria-label={'Show ' + name} aria-pressed={metricIndex === index} onClick={() => showMetric(index)}/>)}</div>
-      </section>
+      </SalarySummary>
       <div className="dashboard-grid">
-        <CashFlow state={state}/>
+        <CashFlow state={state} linked/>
         <SalaryPartition state={state}/>
         <Ledger title="Recent Activity & Splits" rows={state.ledger} compact/>
         <section className="panel wallet-summary"><div className="between panel-heading"><h2>Wallets</h2><Link to="/destinations" aria-label="View wallets"><Next/></Link></div>
@@ -181,7 +202,7 @@ function TestAnalytics() {
   const rows = history.items
   const targets = wallets.items?.filter(item => item.target)
   const progress = targets?.length ? Math.round(targets.reduce((total, item) => total + Math.min(item.balance / item.target, 1), 0) / targets.length * 100) : 0
-  return <div className="page analytics-page"><PageTitle title="Analytics">{rows?.some(row => row.posted) && <button onClick={() => exportLedger(rows.filter(row => row.posted), true)}>Export Statement CSV <Upload size={17}/></button>}</PageTitle>
+  return <div className="page analytics-page"><PageTitle title="Analytics">{rows?.some(row => row.posted) && <StatementExport rows={rows} testLedger>Export Statement <Upload size={17}/></StatementExport>}</PageTitle>
     <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Analytics</p>
     <p className="muted">Figures use your test ledger and wallet balances.</p>
     {!rows ? <ApiCollectionStatus result={history} label="test analytics"/> : <>
@@ -203,7 +224,7 @@ function DemoAnalytics() {
   const completed = successful.reduce((total, row) => total + row.amount, 0)
   const wallets = state.destinations.filter(item => item.type === 'wallet' && item.target)
   const targetProgress = wallets.length ? Math.round(wallets.reduce((total, item) => total + Math.min(1, walletBalance(state, item.id) / item.target), 0) / wallets.length * 100) : 0
-  return <div className="page analytics-page"><PageTitle title="Analytics"><button onClick={() => exportLedger(state.ledger)}>Export <Upload size={17}/></button></PageTitle>
+  return <div className="page analytics-page"><PageTitle title="Analytics"><StatementExport rows={state.ledger}>Export <Upload size={17}/></StatementExport></PageTitle>
     <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Analytics</p>
     <div className="admin-metrics">{[
       ['Total Confirmed Inflow', money(salaryEstimate(state)), 'Demo salary estimate'],

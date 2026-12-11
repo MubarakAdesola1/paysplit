@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 import httpx
@@ -9,6 +10,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from .api import router
+from .admin_api import router as admin_router
 from .split_api import router as split_router
 from .config import Settings
 from .ledger import entries
@@ -17,6 +19,8 @@ from .provider_api import router as provider_router
 from .hepaid_api import router as hepaid_router
 from .history_api import router as history_router
 from .ledger_models import BeneficiaryPayout
+from .models import Notification
+from .notifications import notification_worker
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -35,12 +39,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             else None
         )
         app.state.engine = engine
+        stop = asyncio.Event()
+        worker = (asyncio.create_task(notification_worker(engine, settings, stop))
+                  if engine is not None and settings.smtp_enabled else None)
         try:
             with httpx.Client(timeout=5.0) as client, httpx.Client(timeout=8.0) as provider_client:
                 app.state.auth_client = client
                 app.state.provider_client = provider_client
                 yield
         finally:
+            if worker is not None:
+                stop.set()
+                await worker
             if engine is not None:
                 engine.dispose()
 
@@ -85,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             with engine.connect() as connection:
                 connection.execute(select(entries.c.account_id).limit(1))
                 connection.execute(select(BeneficiaryPayout.outcome_id).limit(0))
+                connection.execute(select(Notification.id).limit(0))
         except SQLAlchemyError as exc:
             raise HTTPException(status_code=503, detail="The database is not ready.") from exc
         return {"status": "ready"}
@@ -95,6 +106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(provider_router)
     app.include_router(hepaid_router)
     app.include_router(history_router)
+    app.include_router(admin_router)
     return app
 
 

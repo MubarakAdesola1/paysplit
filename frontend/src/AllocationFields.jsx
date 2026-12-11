@@ -12,7 +12,7 @@ export function WalletTargetFields({ initialTarget, initialColor, targetProps = 
   const selectedColor = colorProps.value || color
   return <>
     <div className="target-fields">
-      <label>Budget Target Amount (optional)<input type="number" name="target" min="1" max="1000000000" step=".01" placeholder="₦0" value={noTarget ? '' : targetProps.value ?? target} onChange={event => { setTarget(event.target.value); targetProps.onChange?.(event) }} disabled={noTarget}/></label>
+      <label>Budget Target Amount (optional)<input type="number" name="target" min=".01" max="1000000000" step=".01" placeholder="₦0" value={noTarget ? '' : targetProps.value ?? target} onChange={event => { setTarget(event.target.value); targetProps.onChange?.(event) }} disabled={noTarget}/></label>
       <label className="inline-check"><input name="noTarget" type="checkbox" checked={noTarget} onChange={event => setNoTarget(event.target.checked)}/> No Targeted Amount</label>
     </div>
     <label>Account Color<span className="select-swatch"><i aria-hidden="true" style={{ backgroundColor: walletColors[selectedColor] }}/><select name="color" value={selectedColor} onChange={event => { setColor(event.target.value); colorProps.onChange?.(event) }}>{Object.keys(walletColors).map(option => <option key={option}>{option}</option>)}</select></span></label>

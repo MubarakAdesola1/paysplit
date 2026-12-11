@@ -8,6 +8,7 @@ from .config import Settings
 from .hepaid import HePaid, open_destination, provider_uuid
 from .ledger import _lock_profile, reverse_movement
 from .ledger_models import BeneficiaryPayout, SplitOutcome
+from .notifications import record_notification
 from .paystack import ProviderError, as_object
 
 logger = logging.getLogger("uvicorn.error.paysplit.hepaid")
@@ -52,6 +53,9 @@ def reconcile_payout(
         return
     if status in {"failed", "reversed"}:
         reverse_movement(session, owner, outcome.movement_id, provider_release=True)
+    if status == "failed":
+        record_notification(session, owner, "payout_failed", outcome.movement_id, "Beneficiary payout failed",
+                            f'The payout for "{outcome.rule_name}" failed. The reserved amount was returned to your salary balance.')
     payout.provider_id = identifier
     payout.status = status
 

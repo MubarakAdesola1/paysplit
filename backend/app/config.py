@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from pydantic import AnyHttpUrl, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -21,6 +22,7 @@ class Settings(BaseSettings):
     frontend_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
     supabase_url: AnyHttpUrl | None = None
     supabase_publishable_key: SecretStr | None = None
+    admin_user_ids: Annotated[frozenset[UUID], NoDecode] = frozenset()
     dojah_sandbox_app_id: str | None = None
     dojah_sandbox_public_key: str | None = None
     dojah_sandbox_widget_id: str | None = None
@@ -31,6 +33,24 @@ class Settings(BaseSettings):
     hepaid_webhook_secret: SecretStr | None = None
     hepaid_sandbox_bvn: SecretStr | None = None
     hepaid_recipient_encryption_key: SecretStr | None = None
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_security: Literal["starttls", "ssl", "plain"] = "starttls"
+    smtp_username: str = ""
+    smtp_password: SecretStr | None = None
+    smtp_from_email: str = ""
+
+    @property
+    def smtp_enabled(self) -> bool:
+        password = self.smtp_password.get_secret_value() if self.smtp_password else ""
+        return bool(self.smtp_host and self.smtp_from_email and bool(self.smtp_username) == bool(password))
+
+    @field_validator("admin_user_ids", mode="before")
+    @classmethod
+    def parse_admin_user_ids(cls, value):
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
 
     @field_validator("hepaid_secret_key")
     @classmethod

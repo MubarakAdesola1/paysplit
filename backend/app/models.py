@@ -18,7 +18,23 @@ class Profile(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     financially_eligible: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    notification_email: Mapped[str | None] = mapped_column(String(254))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (UniqueConstraint("kind", "source_id", name="notification_event_key"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    owner_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("paysplit.profiles.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(24))
+    source_id: Mapped[UUID] = mapped_column(Uuid)
+    title: Mapped[str] = mapped_column(String(80))
+    message: Mapped[str] = mapped_column(String(240))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Wallet(Base):

@@ -180,6 +180,6 @@ export function ApiSalarySetup({ onReady }) {
         <label>Test Phone Number<input type="tel" name="phone" required pattern="[+]234[0-9]{10}" placeholder="+234 followed by 10 digits"/></label>
         <button className="primary" disabled={ordering}>{ordering ? 'Requesting Test Account…' : 'Provision Test Account'}</button>
       </form>}
-    {error && <><p className="error" role="alert">{error}</p><Link to="/setup/checklist">Back to setup checklist</Link></>}
+    {error && <p className="error" role="alert">{error}</p>}
   </Dialog>
 }

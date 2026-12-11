@@ -3,11 +3,9 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Banknote, Check, GitFork, Landmark, Users, Wallet } from 'lucide-react'
 import { categories, fictionalAccounts, mask, money, salaryInfo } from './demo.js'
 import { RuleAllocationFields, WalletTargetFields } from './AllocationFields.jsx'
-import { Dialog, PageTitle, Status, useDemo } from './shared.jsx'
+import { Dialog, useDemo } from './shared.jsx'
 import { ApiSalarySetup } from './ProviderSetup.jsx'
-import { beneficiaryApi, providerApi, splitRuleApi, walletApiMode } from './walletApi.js'
-import { useApiCollection, useApiWallets } from './useApiWallets.js'
-import { useVerification, verificationLabel } from './VerificationState.jsx'
+import { walletApiMode } from './walletApi.js'
 
 const steps = [
   ['Income', 'Salary Income Source', Banknote],
@@ -17,6 +15,7 @@ const steps = [
   ['Split Rule', 'Create First Split Rule', GitFork]
 ]
 const emptyDestination = { name: '', category: '', target: '', accountId: '', color: 'Green', narration: '' }
+const progressLabels = [['Income', 'Salary Info', 0], ['Wallets', 'Savings Pocket', 2], ['Recipients', 'Beneficiary', 3], ['Rules', 'Split Strategy', 4]]
 export function SalarySetup({ onReady } = {}) {
   const { state } = useDemo()
   const navigate = useNavigate()
@@ -26,29 +25,6 @@ export function SalarySetup({ onReady } = {}) {
     <p>Complete the demo identity verification to set up a fictional salary account.</p>
     <Link className="button primary" to="/verification">Verify identity</Link>
   </Dialog>
-}
-
-export function SetupChecklist() {
-  const { state } = useDemo()
-  const verification = useVerification()
-  const account = useApiCollection(walletApiMode, providerApi.salaryAccount)
-  const wallets = useApiWallets(walletApiMode)
-  const beneficiaries = useApiCollection(walletApiMode, beneficiaryApi.list)
-  const rules = useApiCollection(walletApiMode, splitRuleApi.list)
-  const eligible = walletApiMode ? verification.items?.financially_eligible : state.profile.verified
-  const status = (result, ready) => result.loading ? 'Checking' : result.error ? 'Unavailable' : ready ? 'Complete' : 'To do'
-  const tasks = [
-    ['Verify your identity', walletApiMode ? 'Complete BVN or NIN and liveness checks in one Dojah session.' : 'Complete one simulated identity check.', '/verification', walletApiMode ? verificationLabel(verification) : eligible ? 'Verified' : 'To do'],
-    ['Set up a salary account', 'Create a test salary collection account after verification.', eligible ? '/setup' : '/verification', walletApiMode ? status(account, account.items?.account) : state.setupComplete ? 'Complete' : 'To do'],
-    ['Create a wallet', 'Set aside funds for a saving goal.', '/destinations?tab=wallets', walletApiMode ? status(wallets, wallets.items?.length) : state.destinations.some(item => item.type === 'wallet') ? 'Complete' : 'To do'],
-    ['Add a beneficiary', 'Save a destination for test payments.', '/destinations?tab=beneficiaries', walletApiMode ? status(beneficiaries, beneficiaries.items?.length) : state.destinations.some(item => item.type === 'beneficiary') ? 'Complete' : 'To do'],
-    ['Create a split rule', 'Choose how to allocate part of a salary.', '/rules', walletApiMode ? status(rules, rules.items?.length) : state.rules.length ? 'Complete' : 'To do']
-  ]
-  return <div className="page"><PageTitle title="Setup Checklist"/><p className="crumb"><Link to="/dashboard">Dashboard</Link> / Setup Checklist</p>
-    <section className="panel checklist-panel"><ol>{tasks.map(([label, description, link, stage]) => <li key={label}>
-      <div><Link to={link}>{label}</Link><p className="muted">{description}</p></div><Status>{stage}</Status>
-    </li>)}</ol></section>
-  </div>
 }
 
 function DemoSalarySetup() {
@@ -98,10 +74,15 @@ function DemoSalarySetup() {
   const accounts = <><option value="">Select a fictional account</option>{fictionalAccounts.map(option => <option key={option.id} value={option.id}>{option.name} · {mask(option.lastFour)}</option>)}</>
   return <Dialog title="Configure your Salary Partitions" className="setup-dialog" onClose={close}>
     <p className="muted">Setup Checklist · Changes apply to the PaySplit demo.</p>
-    <ol className="setup-steps" aria-label="Setup progress">{steps.map(([label, , Icon], index) => <li key={label} className={index < step ? 'complete' : ''} aria-current={step === index ? 'step' : undefined}><span>{index < step ? <Check size={16}/> : <Icon size={18}/>}</span>{label}</li>)}</ol>
+    <ol className="setup-steps" aria-label="Setup progress">{progressLabels.map(([label, description, index]) => {
+      const Icon = steps[index][2]
+      const current = index === (step === 1 ? 0 : step)
+      const complete = index < step && !current
+      return <li key={label} className={complete ? 'complete' : ''} aria-current={current ? 'step' : undefined}><span>{complete ? <Check size={16}/> : <Icon size={18}/>}</span>{label}<small>{description}</small></li>
+    })}</ol>
     <form onSubmit={advance}>
       <h3>{steps[step][1]}</h3>
-      {step === 0 && <><label>Employer Name<input maxLength="60" required {...field(income, setIncome, 'employer')}/></label><div className="form-grid two"><label>Monthly Salary Amount<input required type="number" min="1" max="1000000000" step=".01" {...field(income, setIncome, 'amount')}/></label><label>Expected Payday of Month<input required type="number" min="1" max="31" {...field(income, setIncome, 'payday')}/></label></div></>}
+      {step === 0 && <><label>Employer<input maxLength="60" required {...field(income, setIncome, 'employer')}/></label><div className="form-grid two"><label>Monthly Salary Amount<input required type="number" min="1" max="1000000000" step=".01" {...field(income, setIncome, 'amount')}/></label><label>Expected Payday Day of Month<input required type="number" min="1" max="31" {...field(income, setIncome, 'payday')}/></label></div></>}
       {step === 1 && <><label>Fictional Salary Account<select value={source} required onChange={event => setSource(event.target.value)}>{accounts}</select></label><p className="muted">Choose a sample account to simulate linking.</p></>}
       {step === 2 && <div className="form-grid two"><label>Wallet Name<input maxLength="45" required {...field(wallet, setWallet, 'name')}/></label>{category(wallet, setWallet)}<WalletTargetFields targetProps={field(wallet, setWallet, 'target')} colorProps={field(wallet, setWallet, 'color')}/></div>}
       {step === 3 && <div className="form-grid two"><label className="full-form-row">Fictional Bank Account<select required {...field(beneficiary, setBeneficiary, 'accountId')}>{accounts}</select></label><label>Recipient Name<input maxLength="45" required {...field(beneficiary, setBeneficiary, 'name')}/></label>{category(beneficiary, setBeneficiary)}<label className="full-form-row">Payment Narration / Reference Note (optional)<input maxLength={80} {...field(beneficiary, setBeneficiary, 'narration')}/></label></div>}
@@ -110,7 +91,7 @@ function DemoSalarySetup() {
         <p className="muted">Salary estimate {money(Number(income.amount))}</p></> : <p>Add a wallet or beneficiary to configure a rule.</p>)}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions form-actions setup-actions">
-        {step ? <button type="button" onClick={() => go(step - 1)}>Go Back</button> : <Link className="button" to="/dashboard">Cancel</Link>}
+        {step ? <button type="button" onClick={() => go(step - 1)}>Go Back</button> : <button type="button" onClick={() => go(1)}>Skip</button>}
         {step > 0 && <button type="button" className="setup-skip link-button" onClick={() => {
           if (step === 2) setWallet(emptyDestination)
           if (step === 3) setBeneficiary(emptyDestination)

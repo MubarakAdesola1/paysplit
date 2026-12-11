@@ -20,8 +20,8 @@ const ruleValue = (rule, estimate) => rule.status && rule.method === 'percentage
 const ruleStatus = rule => rule.status === 'draft' ? 'Draft' : rule.status === 'active' || rule.active ? 'Active' : 'Paused'
 
 const palette = ['#30a5ee', '#16191a', '#19496b', '#072664', '#2189c8']
-export function RulesTable({ rules, destinations, onToggle, estimate = salary }) {
-  const linked = onToggle || rules.some(rule => rule.status)
+export function RulesTable({ rules, destinations, onToggle, estimate = salary, readOnly = false }) {
+  const linked = !readOnly && (onToggle || rules.some(rule => rule.status))
   return rules.length ? <><div className="table-wrap rules-table" tabIndex={0} role="region" aria-label="Salary rules"><table><thead><tr><th>Rule Name</th><th>Destination</th><th>Method</th><th>Priority</th><th>Amount Per Split</th><th>Status</th>{linked && <th>Actions</th>}</tr></thead>
     <tbody>{rules.map(rule => <tr key={rule.id}><td>{linked ? <Link to={'/rules/' + rule.id}>{rule.name}</Link> : rule.name}</td><td>{destinations.find(item => item.id === rule.destinationId)?.name}</td><td>{rule.method === 'percentage' ? rule.value + '%' : 'Fixed amount'}</td><td>{rule.priority}</td><td>{ruleValue(rule, estimate)}</td><td><Status>{ruleStatus(rule)}</Status></td>{linked && <td><div className="actions"><Link to={'/rules/' + rule.id + '/edit'}>Edit<span className="sr-only"> {rule.name}</span></Link>{onToggle && <button onClick={() => onToggle(rule.id)}>{rule.active ? 'Pause' : 'Resume'}<span className="sr-only"> {rule.name}</span></button>}</div></td>}</tr>)}</tbody></table></div>{linked && <ul className="rule-cards">{rules.map(rule => <li key={rule.id}><Link to={'/rules/' + rule.id}><span><strong>{rule.name}</strong><small>{destinations.find(item => item.id === rule.destinationId)?.name}</small></span><span><strong>{ruleValue(rule, estimate)}</strong><Status>{ruleStatus(rule)}</Status></span><Next/></Link></li>)}</ul>}</> : <Empty title="No matching split rules">Create a split rule or change the filters.</Empty>
 }
@@ -31,14 +31,22 @@ export function Rules({ apiResult } = {}) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('All')
   const ownResult = useApiCollection(walletApiMode && !apiResult, loadRules)
+  const credits = useApiCollection(walletApiMode, splitRunApi.listSalaryCredits)
   const remote = apiResult ?? ownResult
   if (walletApiMode) {
     const workspace = remote.items
-    return <div className="page"><PageTitle title="Split Rules"><Link className="button" to="/rules/run">Preview Split</Link><Link className="button" to="/rules/execute"><Play size={16}/> Run Now</Link><Link className="button primary" to="/rules/new"><Plus size={17}/> Add Split Rule</Link></PageTitle>
+    const latest = credits.items?.find(credit => !credit.reversed)
+    const baseline = latest ? latest.salary_kobo / 100 : null
+    const active = workspace?.rules.filter(rule => rule.status === 'active') ?? []
+    const allocated = baseline === null ? null : active.reduce((sum, rule) => sum + ruleAmount(rule, baseline), 0)
+    return <div className="page"><PageTitle title="Split Rules"><Link className="button" to="/rules/run">Preview Split</Link><Link className="button" to="/rules/execute"><Play size={16}/> Run Now</Link><Link className="button primary" to="/rules/new"><Plus size={17}/> Add New Rule</Link></PageTitle>
       <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Split Rules</p>
-      <section className="panel"><div className="allocation-overview"><h2>Salary Split Estimate</h2><p>Preview an example salary with saved rules, or run eligible active rules against a confirmed salary credit.</p></div>
-        <div className="between panel-heading"><h2>All Salary Rules</h2><label className="search"><Search size={17}/><span className="sr-only">Search split rules</span><input type="search" placeholder="Search" value={query} onChange={event => setQuery(event.target.value)}/></label></div>
-        {workspace ? <RulesTable rules={workspace.rules.filter(rule => rule.name.toLowerCase().includes(query.trim().toLowerCase()))} destinations={workspace.destinations}/> : <ApiCollectionStatus result={remote} label="split rules"/>}
+      <section className="panel"><div className="allocation-overview"><div className="between"><div><small>Monthly Salary Baseline</small><strong className="amount">{baseline === null ? '—' : money(baseline)}</strong></div><div><small>Total Allocated</small><strong>{allocated === null ? '—' : money(allocated)}</strong></div><div><small>Current Amount Remaining</small><strong className="green">{baseline === null ? '—' : money(baseline - allocated)}</strong></div></div>
+        <p>Allocation Progress{baseline ? ` (${Math.round(allocated / baseline * 100)}% of Salary)` : ''}</p><div className="allocation-bar" aria-hidden="true">{baseline > 0 && active.map((rule, index) => <span key={rule.id} style={{ width: ruleAmount(rule, baseline) / Math.max(baseline, allocated) * 100 + '%', background: palette[index % palette.length] }}/>)}</div>
+        {credits.error ? <ApiCollectionStatus result={credits} label="salary baseline"/> : !credits.loading && baseline === null && <p className="muted">No confirmed salary credit yet.</p>}
+        </div>
+        <div className="between panel-heading"><h2>All Salary Rules</h2><div className="actions"><label className="search"><Search size={17}/><span className="sr-only">Search split rules</span><input type="search" placeholder="Search" value={query} onChange={event => setQuery(event.target.value)}/></label><div className="segments" aria-label="Rule status">{['All', 'Active', 'Draft'].map(value => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value}</button>)}</div></div></div>
+        {workspace ? <RulesTable rules={workspace.rules.filter(rule => rule.name.toLowerCase().includes(query.trim().toLowerCase()) && (filter === 'All' || ruleStatus(rule) === filter))} destinations={workspace.destinations}/> : <ApiCollectionStatus result={remote} label="split rules"/>}
       </section>
     </div>
   }

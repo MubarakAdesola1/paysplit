@@ -3,13 +3,12 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react
 import { useEffect } from 'react'
 import { AccountSettings, Settings, Verification } from './Account.jsx'
 import { Auth, CheckEmail, ConfirmEmail, Landing, Welcome } from './Auth.jsx'
-import { AdminLayout, AdminOverview, AdminSettings, AdminUser, AdminUsers } from './Admin.jsx'
+import { RequireAdmin, AdminOverview, AdminSettings, AdminUser, AdminUsers } from './Admin.jsx'
 import { Analytics, Dashboard } from './Dashboard.jsx'
 import { DestinationDetail, DestinationForm, Destinations } from './Destinations.jsx'
 import { ApiRunNow, RuleDetail, RuleForm, Rules, RunSplit } from './Rules.jsx'
-import { CustomerLayout, DemoProvider, Empty, SessionProvider, useCustomerSession, useDemo } from './shared.jsx'
+import { CustomerLayout, DemoProvider, Empty, Notifications, SessionProvider, useCustomerSession } from './shared.jsx'
 import { TransactionDetail, Transactions } from './Transactions.jsx'
-import { SetupChecklist } from './SalarySetup.jsx'
 import '@fontsource-variable/inter/wght.css'
 import './styles.css'
 
@@ -22,7 +21,6 @@ function RequireCustomer() {
 }
 
 function App() {
-  const { state } = useDemo()
   const { pathname } = useLocation()
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
   return <Routes>
@@ -38,8 +36,8 @@ function App() {
     <Route path="/admin/signin" element={<Auth key="admin" stage="admin"/>}/>
     <Route element={<RequireCustomer/>}>
       <Route path="/dashboard" element={<Dashboard/>}/>
+      <Route path="/notifications" element={<Notifications/>}/>
       <Route path="/setup" element={<Dashboard setup/>}/>
-      <Route path="/setup/checklist" element={<SetupChecklist/>}/>
       <Route path="/welcome" element={<Welcome/>}/>
       <Route path="/analytics" element={<Analytics/>}/>
       <Route path="/destinations" element={<Destinations/>}/>
@@ -60,7 +58,7 @@ function App() {
       <Route path="/settings" element={<Settings/>}/>
       <Route path="/settings/:section" element={<AccountSettings key={pathname}/>}/>
     </Route>
-    <Route path="/admin" element={state.adminSignedIn ? <AdminLayout/> : <Navigate to="/admin/signin" replace/>}>
+    <Route path="/admin" element={<RequireAdmin/>}>
       <Route index element={<AdminOverview/>}/>
       <Route path="users" element={<AdminUsers/>}/>
       <Route path="users/:id" element={<AdminUser key={pathname}/>}/>

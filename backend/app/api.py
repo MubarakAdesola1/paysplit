@@ -5,13 +5,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from .ledger import wallet_balance_expression
 from .auth import AuthenticatedUser, get_current_user
-from .models import MAX_TARGET_KOBO, Profile, Wallet
+from .models import MAX_TARGET_KOBO, Notification, Profile, Wallet
+from .notifications import remember_notification_email
 
 router = APIRouter(prefix="/api/v1")
 Category = Literal["Vacation", "Emergency", "Investment", "Savings", "Bills", "Personal"]
@@ -68,9 +69,27 @@ def ensure_profile(session: Session, user_id: UUID) -> None:
 @router.get("/me", response_model=ProfileRead)
 def read_profile(user: User, session: Database) -> ProfileRead:
     ensure_profile(session, user.id)
+    remember_notification_email(session, user)
     profile = session.get_one(Profile, user.id)
     session.commit()
     return ProfileRead(id=profile.id, email=user.email, created_at=profile.created_at)
+
+
+class NotificationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    kind: Literal["split_completed", "payout_failed"]
+    source_id: UUID
+    title: str
+    message: str
+    created_at: datetime
+
+
+@router.get("/notifications", response_model=list[NotificationRead])
+def list_notifications(user: User, session: Database) -> list[Notification]:
+    return list(session.scalars(select(Notification).where(Notification.owner_id == user.id)
+                                .order_by(Notification.created_at.desc(), Notification.id.desc())))
 
 
 @router.get("/wallets", response_model=list[WalletRead])
@@ -98,3 +117,19 @@ def create_wallet(payload: WalletCreate, user: User, session: Database) -> Walle
     session.commit()
     session.refresh(wallet)
     return wallet_read(wallet, 0)
+
+
+@router.put("/wallets/{wallet_id}", response_model=WalletRead)
+def update_wallet(wallet_id: UUID, payload: WalletCreate, user: User, session: Database) -> WalletRead:
+    statement = (
+        update(Wallet)
+        .where(Wallet.id == wallet_id, Wallet.owner_id == user.id)
+        .values(**payload.model_dump())
+        .returning(Wallet, wallet_balance_expression())
+    )
+    result = session.execute(statement).one_or_none()
+    if result is None:
+        raise HTTPException(status_code=404, detail="Wallet not found.")
+    wallet, balance = result
+    session.commit()
+    return wallet_read(wallet, int(balance))

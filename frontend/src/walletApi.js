@@ -103,15 +103,23 @@ export function targetKobo(value) {
   return amount
 }
 
+async function saveWallet({ name, category, target, color }, id) {
+  const body = { name, category, target_kobo: targetKobo(target), color }
+  const path = id ? '/wallets/' + id : '/wallets'
+  return displayWallet(await request(path, { body, method: id ? 'PUT' : 'POST' }))
+}
+
 export const walletApi = {
   async list(signal) {
     const response = await request('/wallets', { signal })
     if (!Array.isArray(response)) throw new WalletApiError('The wallet API returned an unexpected wallet list.')
     return response.map(displayWallet)
   },
-  async create({ name, category, target, color }) {
-    const payload = { name, category, target_kobo: targetKobo(target), color }
-    return displayWallet(await request('/wallets', { body: payload }))
+  create(draft) {
+    return saveWallet(draft)
+  },
+  update(id, draft) {
+    return saveWallet(draft, id)
   }
 }
 
@@ -229,6 +237,37 @@ const historyStatuses = {
   payout_failed: 'Payout failed',
   payout_reversed: 'Payout reversed',
   skipped: 'Skipped'
+}
+
+export async function listNotifications(signal) {
+  return (await request('/notifications', { signal })).map(row => ({
+    id: row.id,
+    name: row.title,
+    date: row.created_at,
+    message: row.message,
+    path: row.kind === 'payout_failed' ? '/transactions/' + row.source_id : '/transactions'
+  }))
+}
+
+function adminUser(row) {
+  return { ...row, name: row.masked_email ?? 'User ' + row.id.slice(0, 8),
+    status: { verified: 'Verified', pending: 'Pending', unverified: 'Unverified' }[row.kyc_status],
+    salary: row.salary_kobo === null ? null : row.salary_kobo / 100 }
+}
+
+export const adminApi = {
+  session: signal => request('/admin/me', { signal }),
+  users: async signal => (await request('/admin/users', { signal })).map(adminUser),
+  executions: signal => request('/admin/executions', { signal }),
+  user: async (id, signal) => {
+    const data = await request('/admin/users/' + encodeURIComponent(id), { signal })
+    return { ...data, user: adminUser(data.user), wallets: data.wallets.map(displayWallet),
+      beneficiaries: data.beneficiaries.map(row => ({ ...row, bankName: row.bank_name, lastFour: row.account_last_four })),
+      rules: data.rules.map(row => ({ ...row, destinationId: row.wallet_id ?? row.beneficiary_id,
+        method: row.fixed_kobo === null ? 'percentage' : 'fixed',
+        value: (row.fixed_kobo ?? row.percentage_bps) / 100, active: row.status === 'active' }))
+    }
+  }
 }
 
 export async function listTransactionHistory(signal) {

@@ -94,6 +94,32 @@ def test_confirmed_salary_posts_wallets_and_records_beneficiary_simulation(scena
             assert dict(rows) == {"debit": movement.amount_kobo, "credit": movement.amount_kobo}
 
 
+def test_update_wallet_preserves_posted_balance_and_history(scenario):
+    client, engine, owner = scenario
+    wallet_id = wallet(client)
+    saved = rule(client, wallet_id=wallet_id, fixed_kobo=50_000)
+    enable(engine, owner, [saved])
+    _, run_id, message = confirm(engine, owner)
+    assert run_id and message is None
+    original, = client.get(WALLETS, headers=ALICE).json()
+    history = client.get("/api/v1/transaction-history", headers=ALICE).json()
+    assert original["balance_kobo"] == 50_000
+    assert len(history) == 2
+
+    fields = {"name": "  Holiday fund  ", "category": "Vacation", "target_kobo": 75_050, "color": "Purple"}
+    response = client.put(f"{WALLETS}/{wallet_id}", headers=ALICE, json=fields)
+    assert response.status_code == 200
+    updated = {**original, **fields, "name": "Holiday fund"}
+    assert response.json() == updated
+
+    response = client.put(f"{WALLETS}/{wallet_id}", headers=ALICE, json={**fields, "target_kobo": None})
+    assert response.status_code == 200
+    updated["target_kobo"] = None
+    assert response.json() == updated
+    assert client.get(WALLETS, headers=ALICE).json() == [updated]
+    assert client.get("/api/v1/transaction-history", headers=ALICE).json() == history
+
+
 def test_duplicate_references_and_pay_cycles(scenario, users):
     client, engine, owner = scenario
     credit_id, _, _ = confirm(engine, owner, automatic=False)
