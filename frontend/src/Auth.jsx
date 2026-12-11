@@ -41,8 +41,19 @@ export function CheckEmail() {
   const signupEmail = state?.email
   if (!walletApiMode) return <Navigate to="/signup" replace/>
   function updateCode(value) {
-    setCode(value.replace(/[^0-9]/g, '').slice(0, emailCodeLength))
-    if (feedback?.invalidCode) setFeedback(null)
+    setCode(value.replace(/[^0-9]/g, ''))
+    if (feedback?.error) setFeedback(null)
+  }
+  function pasteCode(event) {
+    event.preventDefault()
+    if (pending) return
+    const pasted = event.clipboardData.getData('text').trim().replace(/[\s-]/g, '')
+    if (!/^[0-9]+$/.test(pasted) || pasted.length !== emailCodeLength) {
+      setCode('')
+      setFeedback({ error: 'Paste exactly the six digits from your signup email.', invalidCode: true })
+      return
+    }
+    updateCode(pasted)
   }
   async function submitCode(action) {
     if (!walletAuth || pending || emailInput.current?.reportValidity() === false) return
@@ -89,7 +100,7 @@ export function CheckEmail() {
           <span className="sr-only">Verification code</span>
           <input ref={codeInput} value={code} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={emailCodeLength} required readOnly={Boolean(pending)}
             aria-invalid={feedback?.invalidCode || undefined} aria-describedby={feedback?.error ? 'otp-feedback' : undefined}
-            onChange={event => updateCode(event.currentTarget.value)} onPaste={event => { if (!pending) { event.preventDefault(); updateCode(event.clipboardData.getData('text')) } }}/>
+            onChange={event => updateCode(event.currentTarget.value)} onPaste={pasteCode}/>
           <span className="otp-segments" aria-hidden="true">{Array.from({ length: emailCodeLength }, (_, index) => <span key={index} data-active={index === Math.min(code.length, emailCodeLength - 1)}>{code[index]}</span>)}</span>
         </label>
         <p className="resend-code">Didn’t get a code? <button type="button" className="link-button" disabled={Boolean(pending) || !walletAuth} onClick={() => submitCode('resend')}>{pending === 'resend' ? 'Sending code…' : 'Resend code'}</button>.</p>
