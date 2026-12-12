@@ -6,7 +6,7 @@ import { activePlan, availableBalance, money, reviewRun, ruleAmount, runSplit, s
 import { Dialog, Empty, Next, PageTitle, Status, useDemo } from './shared.jsx'
 import { ApiCollectionStatus } from './Destinations.jsx'
 import { useApiCollection } from './useApiWallets.js'
-import { listDestinations, splitRuleApi, splitRunApi, walletApiMode } from './walletApi.js'
+import { demoModeEnabled, listDestinations, splitRuleApi, splitRunApi, walletApiMode } from './walletApi.js'
 import { useVerification } from './VerificationState.jsx'
 
 async function loadRules(signal) {
@@ -255,7 +255,8 @@ const payoutLabels = { queued: 'Payout queued', pending: 'Payout pending', succe
 export function ApiRunNow() {
   const remote = useApiCollection(walletApiMode, splitRunApi.listSalaryCredits)
   const verification = useVerification()
-  const [cycle, setCycle] = useState('')
+  const [params] = useSearchParams()
+  const [cycle, setCycle] = useState(() => params.get('cycle') ?? '')
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -287,22 +288,23 @@ export function ApiRunNow() {
   }
   if (!walletApiMode) return <DemoRunSplit/>
   return <div className="page"><PageTitle title="Run Now"/><Link className="back" to="/rules"><ArrowLeft size={17}/> Split Rules</Link>
-    <section className="panel form-panel"><h2>Run a Confirmed Salary Split</h2><p className="muted">Confirmed salary credits fund wallet allocations and eligible sandbox payouts.</p>
+    <section className="panel form-panel"><h2>{demoModeEnabled ? 'Simulated Salary Splits' : 'Run a Confirmed Salary Split'}</h2><p className="muted">{demoModeEnabled ? 'This local demo uses simulated salary credits and beneficiary outcomes.' : 'Confirmed salary credits fund wallet allocations and eligible sandbox payouts.'}</p>
       {!remote.items ? <ApiCollectionStatus result={remote} label="confirmed salary credits"/> :
       remote.items.length === 0 ? <Empty title="No confirmed salary credits"><Link to="/rules/run">Preview a split</Link> with a hypothetical salary.</Empty> :
         <form onSubmit={submit}>
-          <label>Confirmed pay cycle<select required disabled={loading} value={cycle} onChange={event => { setCycle(event.target.value); setResult(null); setError('') }}>
+          <label>{demoModeEnabled ? 'Demo pay cycle' : 'Confirmed pay cycle'}<select required disabled={loading} value={cycle} onChange={event => { setCycle(event.target.value); setResult(null); setError('') }}>
             <option value="">Choose a pay cycle</option>
-            {remote.items.map(item => <option key={item.pay_cycle} value={item.pay_cycle} disabled={item.reversed && !item.run_id}>{item.pay_cycle.slice(0, 7)} · {money(item.salary_kobo / 100)}{item.reversed ? ' · Reversed' : item.run_id ? ' · Processed' : ''}</option>)}
+            {remote.items.map(item => <option key={item.pay_cycle} value={item.pay_cycle} disabled={item.reversed && !item.run_id}>{item.pay_cycle.slice(0, 7)} · {money(item.salary_kobo / 100)}{item.simulated ? ' · Simulated' : ''}{item.reversed ? ' · Reversed' : item.run_id ? ' · Processed' : ''}</option>)}
           </select></label>
           {credit && !credit.run_id && verification.items && !verification.items.financially_eligible && <p><Link to="/verification">Verify your identity</Link> before running a split.</p>}
           {error && <p className="error" role="alert">{error}</p>}
-          <button className="primary" disabled={!credit || loading || Boolean(result) || (!credit.run_id && !verification.items?.financially_eligible)}>{loading ? 'Loading…' : credit?.run_id ? 'View Run' : 'Run Confirmed Split'}</button>
+          <button className="primary" disabled={!credit || loading || Boolean(result) || (!credit.run_id && !verification.items?.financially_eligible)}>{loading ? 'Loading…' : credit?.run_id ? 'View Run' : credit?.simulated ? 'Run Simulated Split' : 'Run Confirmed Split'}</button>
         </form>}
-      {result && <dl aria-label="Confirmed split results">
-        {result.outcomes.map(row => <div className="between" key={row.rule_id}><dt>{row.rule_name}<small>{payoutLabels[row.payout_status] ?? outcomeLabels[row.skip_reason ?? row.status]} · Requested {money(row.requested_kobo / 100)}</small>{row.payout_reference && <small>{row.payout_reference}</small>}</dt><dd>{money(row.allocated_kobo / 100)}</dd></div>)}
+      {result && <dl aria-label={result.simulated ? 'Simulated split results' : 'Confirmed split results'}>
+        {result.simulated && <div className="between"><dt>Simulated Salary Credit</dt><dd>{money(result.salary_kobo / 100)}</dd></div>}
+        {result.outcomes.map(row => <div className="between" key={row.rule_id}><dt>{row.rule_name}<small>{result.simulated && row.status === 'beneficiary_simulated' ? 'Simulated beneficiary allocation' : payoutLabels[row.payout_status] ?? outcomeLabels[row.skip_reason ?? row.status]} · Requested {money(row.requested_kobo / 100)}</small>{row.payout_reference && <small>{row.payout_reference}</small>}</dt><dd>{money(row.allocated_kobo / 100)}</dd></div>)}
         <div className="between"><dt>Wallet Postings</dt><dd>{money(result.wallet_allocated_kobo / 100)}</dd></div>
-        {result.simulated_beneficiary_kobo > 0 && <div className="between"><dt>Beneficiaries Awaiting Payout Integration</dt><dd>{money(result.simulated_beneficiary_kobo / 100)}</dd></div>}
+        {result.simulated_beneficiary_kobo > 0 && <div className="between"><dt>{result.simulated ? 'Simulated Beneficiary Allocations' : 'Beneficiaries Awaiting Payout Integration'}</dt><dd>{money(result.simulated_beneficiary_kobo / 100)}</dd></div>}
         {result.beneficiary_payout_kobo > 0 && <div className="between"><dt>Beneficiary Payout Allocations</dt><dd>{money(result.beneficiary_payout_kobo / 100)}</dd></div>}
         <div className="between"><dt>Total Allocated by Rules</dt><dd>{money(result.allocated_kobo / 100)}</dd></div>
         <div className="between"><dt>Unallocated Salary</dt><dd><strong>{money(result.remaining_kobo / 100)}</strong></dd></div>

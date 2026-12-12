@@ -9,7 +9,7 @@ import { Ledger, StatementExport } from './Transactions.jsx'
 import { ApiCollectionStatus } from './Destinations.jsx'
 import { useApiCollection, useApiWallets } from './useApiWallets.js'
 import { useVerification } from './VerificationState.jsx'
-import { listNotifications, listTransactionHistory, paydayApi, providerApi, splitRuleApi, walletApiMode } from './walletApi.js'
+import { demoModeEnabled, listNotifications, listTransactionHistory, paydayApi, providerApi, splitRuleApi, walletApiMode } from './walletApi.js'
 import { nextExpectedPayday } from './payday.js'
 
 const alerts = [
@@ -122,9 +122,10 @@ function ApiDashboard({ setup }) {
   const walletAllocation = activeRules.filter(rule => walletIds.has(rule.destinationId)).reduce((sum, rule) => sum + ruleAmount(rule, latestSalary), 0)
   const notifications = useApiCollection(true, listNotifications)
   const recent = notifications.items?.[0]
+  const simulation = demoModeEnabled || history.items?.some(row => row.simulated)
   return <>
     <section className="hero dashboard-hero">
-      <div className="greeting"><h1>{name ? `Hello, ${name}!` : 'Dashboard'}</h1><p>{today}</p></div>
+      <div className="greeting"><h1>{name ? `Hello, ${name}!` : 'Dashboard'}</h1><p>{simulation ? 'Ledger includes simulated activity' : today}</p></div>
       <div className="notification-stack"><div className="notification-card"><div className="between"><span className="actions"><Bell size={16}/> Notification</span><Link to="/notifications">View <Next/></Link></div><p>{recent ? recent.name : 'Your latest PaySplit notifications will appear here.'}</p></div></div>
       <div className="actions hero-actions"><StatementExport className="hero-export" disabled={!history.items?.some(row => row.posted)} rows={history.items} testLedger>Export <Upload size={17}/></StatementExport><Link className="button primary" to="/destinations/wallets/new"><Plus size={17}/> Create Wallet</Link></div>
     </section>
@@ -137,7 +138,9 @@ function ApiDashboard({ setup }) {
         <div className="salary-card"><h2>Salary Account Balance</h2>
           {balance.items ? <div className="balance-line"><strong>{hidden ? '₦••••••' : money(balance.items.balance_kobo / 100)}</strong><button className="icon-button bare" aria-label={hidden ? 'Show balance' : 'Hide balance'} onClick={() => setHidden(value => !value)}>{hidden ? <EyeOff/> : <Eye/>}</button></div> :
             <ApiCollectionStatus result={balance} label="salary balance"/>}
-          {account.items ? <div className="actions muted">{details && <span>{mask(details.account_number.slice(-4))} · {details.bank_name}</span>}<Link to="/setup">{details ? 'View Account Details' : 'Configure'}</Link></div> :
+          {account.items ? <div className="actions muted">{details && <span>{mask(details.account_number.slice(-4))} · {details.bank_name}</span>}{verification && !verification.financially_eligible
+            ? <Link to="/verification">Verify identity</Link>
+            : verification && <Link to="/setup">{details ? 'View Account Details' : 'Set up salary account'}</Link>}</div> :
             <ApiCollectionStatus result={account} label="salary account"/>}
         </div>
         <div className="summary-metrics">

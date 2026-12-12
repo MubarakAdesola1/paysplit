@@ -1,4 +1,4 @@
-import { paydayApi, walletApiMode, walletAuth } from './walletApi.js'
+import { salaryPreferenceApi, targetKobo, walletApiMode, walletAuth } from './walletApi.js'
 import { ApiVerification, VerificationScreen } from './ProviderSetup.jsx'
 import { useVerification, verificationLabel } from './VerificationState.jsx'
 import { useState } from 'react'
@@ -25,8 +25,9 @@ function DemoVerification() {
 
 function PaydaySettings() {
   const { state, update } = useDemo()
-  const remote = useApiCollection(walletApiMode, paydayApi.read)
+  const remote = useApiCollection(walletApiMode, salaryPreferenceApi.read)
   const savedDay = walletApiMode ? remote.items?.expected_payday : salaryInfo(state).payday
+  const savedSalary = walletApiMode ? remote.items?.expected_salary_kobo : salaryInfo(state).amount * 100
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -34,19 +35,31 @@ function PaydaySettings() {
   async function save(event) {
     event.preventDefault()
     if (saving) return
-    const value = new FormData(event.currentTarget).get('payday')
-    const day = value === '' ? null : Number(value)
+    const fields = new FormData(event.currentTarget)
+    const value = fields.get('salary')
+    const dayValue = fields.get('payday')
     setMessage('')
     setError('')
+    let amount
+    try {
+      amount = value === '' ? null : targetKobo(value)
+    } catch (cause) {
+      setError(cause.message)
+      return
+    }
+    const day = dayValue === '' ? null : Number(dayValue)
     setSaving(true)
     try {
       if (walletApiMode) {
-        await paydayApi.save(day)
+        await salaryPreferenceApi.save({ expected_salary_kobo: amount, expected_payday: day })
         remote.retry()
       } else {
-        update(previous => ({ ...previous, salaryInfo: { ...salaryInfo(previous), payday: day } }))
+        update(previous => ({
+          ...previous,
+          salaryInfo: { ...salaryInfo(previous), amount: (amount ?? 0) / 100, payday: day }
+        }))
       }
-      setMessage(day === null ? 'Expected payday cleared.' : 'Expected payday saved.')
+      setMessage('Salary planning preferences saved. No payment was created and no split was run.')
     } catch (cause) {
       setError(cause.message)
     } finally {
@@ -54,11 +67,12 @@ function PaydaySettings() {
     }
   }
 
-  return <>{walletApiMode && !remote.items ? <ApiCollectionStatus result={remote} label="expected payday"/> :
+  return <>{walletApiMode && !remote.items ? <ApiCollectionStatus result={remote} label="salary preferences"/> :
     <form className="form-grid" onSubmit={save}>
-      <label>Expected payday of month<input key={savedDay ?? 'unset'} name="payday" type="number" min="1" max="31" step="1" required={!walletApiMode} defaultValue={savedDay ?? ''} disabled={saving}/></label>
-      <p className="muted">For shorter months, the estimate uses the last day. A split needs a confirmed salary credit.</p>
-      <div className="actions"><button className="button" disabled={saving}>{saving ? 'Saving…' : 'Save expected payday'}</button></div>
+      <label>Expected monthly salary amount (₦)<input key={'salary-' + (savedSalary ?? 'unset')} name="salary" type="number" min=".01" max="1000000000" step=".01" defaultValue={savedSalary === null || savedSalary === undefined ? '' : savedSalary / 100} disabled={saving}/><small className="muted">Optional planning estimate only. It never creates a deposit or sets the confirmed payment amount.</small></label>
+      <label>Expected payday of month<input key={savedDay ?? 'unset'} name="payday" type="number" min="1" max="31" step="1" required={!walletApiMode} defaultValue={savedDay ?? ''} disabled={saving}/><small className="muted">For shorter months, the estimate uses the last day.</small></label>
+      <p className="muted">A split needs a confirmed salary credit. Run Now only allocates funds that are already confirmed and unallocated.</p>
+      <div className="actions"><button className="button" disabled={saving}>{saving ? 'Saving…' : 'Save salary preferences'}</button></div>
     </form>}
     {message && <p role="status">{message}</p>}{error && <p className="error" role="alert">{error}</p>}
   </>

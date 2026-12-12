@@ -4,7 +4,7 @@ import { Landmark, ShieldCheck } from 'lucide-react'
 import { ApiCollectionStatus } from './Destinations.jsx'
 import { Dialog, PageTitle, Status } from './shared.jsx'
 import { useApiCollection } from './useApiWallets.js'
-import { providerApi } from './walletApi.js'
+import { demoModeEnabled, providerApi } from './walletApi.js'
 import { useVerification } from './VerificationState.jsx'
 
 let scriptReady
@@ -86,9 +86,9 @@ export function ApiVerification() {
     setOutcome(null)
     setWidget('opening')
     try {
-      const Connect = await loadDojah()
-      if (launch.current !== attemptLaunch) return
       const attempt = await providerApi.startIdentity()
+      if (launch.current !== attemptLaunch) return
+      const Connect = await loadDojah()
       if (launch.current !== attemptLaunch) return
       const finished = (kind, detail) => {
         if (launch.current !== attemptLaunch) return
@@ -116,7 +116,7 @@ export function ApiVerification() {
       if (launch.current !== attemptLaunch) return
       launch.current = null
       setWidget(null)
-      setOutcome({ kind: 'error', detail: cause.status === 503 ? 'Dojah sandbox verification is temporarily unavailable. Try again later.' : cause.message })
+      setOutcome({ kind: 'error', detail: cause.message })
       if (cause.status === 409) retry?.()
     }
   }
@@ -134,7 +134,27 @@ export function ApiVerification() {
   </VerificationScreen>
 }
 
+function DemoSalarySetup({ onReady }) {
+  const navigate = useNavigate()
+  const balance = useApiCollection(true, providerApi.salaryBalance)
+  const account = useApiCollection(true, providerApi.salaryAccount)
+  const details = account.items?.account
+  return <Dialog title="Salary Account Setup" className="setup-dialog" onClose={() => navigate('/dashboard')}>
+    <p className="actions"><Landmark size={20}/> Local test salary account</p>
+    <dl aria-label="Test salary account">
+      <div className="between"><dt>Salary Account Balance</dt><dd>{balance.items ? (balance.items.balance_kobo / 100).toLocaleString('en-NG', { style: 'currency', currency: 'NGN' }) : '—'}</dd></div>
+      {details && <><div className="between"><dt>Bank</dt><dd>{details.bank_name}</dd></div><div className="between"><dt>Account Name</dt><dd>{details.account_name}</dd></div><div className="between"><dt>Account Number</dt><dd>{details.account_number}</dd></div></>}
+    </dl>
+    <p className="muted">Set your expected salary amount and payday under <Link to="/settings/account">Account Details</Link>. These are planning preferences only and never credit salary.</p>
+    <div className="actions"><Link className="button primary" to="/rules">Manage Split Rules</Link><Link className="button" to="/settings/account">Salary Preferences</Link></div>
+  </Dialog>
+}
+
 export function ApiSalarySetup({ onReady }) {
+  return demoModeEnabled ? <DemoSalarySetup onReady={onReady}/> : <ProviderSalarySetup onReady={onReady}/>
+}
+
+function ProviderSalarySetup({ onReady }) {
   const navigate = useNavigate()
   const verification = useVerification()
   const remote = useApiCollection(true, providerApi.salaryAccount)
@@ -166,7 +186,7 @@ export function ApiSalarySetup({ onReady }) {
     <p className="muted">{status?.provider === 'hepaid' && status.account ? 'Test deposits depend on the availability of the Monnify simulator. Salary credits require provider confirmation.' : 'Use test data only. Salary credits require provider confirmation.'}</p>
     {!status ? <ApiCollectionStatus result={remote} label="salary account status"/> :
       !verification.items ? <ApiCollectionStatus result={verification} label="verification status"/> :
-      !verification.items.financially_eligible ? <><p>Complete identity verification in Dojah to set up a test account.</p><Link className="button primary" to="/verification">Verify identity</Link></> :
+      !verification.items.financially_eligible ? <><p>Verify your identity in Dojah to continue.</p><Link className="button primary" to="/verification">Verify identity</Link></> :
       status.account ? <><Status>Ready</Status><dl aria-label={provider + ' test account'}>
         <div className="between"><dt>Bank</dt><dd>{status.account.bank_name}</dd></div>
         <div className="between"><dt>Account Name</dt><dd>{status.account.account_name}</dd></div>

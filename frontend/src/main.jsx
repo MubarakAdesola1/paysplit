@@ -21,7 +21,8 @@ function RequireCustomer() {
 }
 
 function App() {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
+  const ruleDestination = new URLSearchParams(search).get('destination') ?? ''
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
   return <Routes>
     <Route path="/" element={<Landing/>}/>
@@ -46,7 +47,7 @@ function App() {
       <Route path="/destinations/:id" element={<DestinationDetail/>}/>
       <Route path="/destinations/:id/edit" element={<DestinationForm key={pathname} edit/>}/>
       <Route path="/rules" element={<Rules/>}/>
-      <Route path="/rules/new" element={<RuleForm key="new"/>}/>
+      <Route path="/rules/new" element={<RuleForm key={'new:' + ruleDestination}/>}/>
       <Route path="/rules/:id" element={<RuleDetail/>}/>
       <Route path="/rules/:id/edit" element={<RuleForm key={pathname} edit/>}/>
       <Route path="/rules/run" element={<RunSplit/>}/>

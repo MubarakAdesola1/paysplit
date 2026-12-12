@@ -3,16 +3,17 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from sqlalchemy import func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
 from .api import Database, Name, User
-from .ledger import wallet_balance_expression
+from .execution_api import RunRead, read_run
+from .ledger import ExecutionError, record_confirmed_salary, wallet_balance_expression
 from .ledger_models import BeneficiaryPayout, LedgerMovement, SalaryCredit, SplitOutcome, SplitRun
-from .models import AdminAuditEvent, AdminProfile, Beneficiary, Profile, SplitRule, Wallet
+from .models import MAX_TARGET_KOBO, AdminAuditEvent, AdminProfile, Beneficiary, Profile, SplitRule, Wallet
 from .provider_api import ATTEMPT_DURATION
 from .provider_models import HePaidSalaryAccount, IdentityAttempt, SalaryAccount
 
@@ -46,6 +47,39 @@ class UserSummary(BaseModel):
     masked_email: str | None
     kyc_status: str
     salary_kobo: int | None
+    expected_salary_kobo: int | None
+
+
+class PayInRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount_kobo: Annotated[int, Field(strict=True, ge=1, le=MAX_TARGET_KOBO)]
+    pay_cycle: date | None = None
+
+    @field_validator("pay_cycle")
+    @classmethod
+    def validate_cycle(cls, value: date | None) -> date | None:
+        if value is not None and value.day != 1:
+            raise ValueError("Use the first day of the pay-cycle month.")
+        return value
+
+
+class PayInSummary(BaseModel):
+    id: UUID
+    reference: str
+    pay_cycle: date
+    amount_kobo: int
+    posted_at: datetime
+    reversed: bool
+    run_id: UUID | None
+    recorded_by: UUID | None
+    split_status: str
+    test_payin: bool
+
+
+class PayInResult(PayInSummary):
+    run: RunRead | None
+    run_error: str | None
 
 
 class SalaryAccountSummary(BaseModel):
@@ -91,6 +125,7 @@ class ExecutionSummary(BaseModel):
     trigger: str
     salary_kobo: int
     remaining_kobo: int
+    simulated: bool
 
 
 class OutcomeSummary(BaseModel):
@@ -108,6 +143,7 @@ class OutcomeSummary(BaseModel):
 class UserDetail(BaseModel):
     user: UserSummary
     financially_eligible: bool
+    salary_simulation_enabled: bool
     kyc_result: str
     kyc_updated_at: datetime | None
     salary_accounts: list[SalaryAccountSummary]
@@ -116,11 +152,13 @@ class UserDetail(BaseModel):
     beneficiaries: list[BeneficiarySummary]
     executions: list[ExecutionSummary]
     outcomes: list[OutcomeSummary]
+    payins: list[PayInSummary]
 
 
 class ExecutionHistory(BaseModel):
     total_salary_kobo: int
     executions: list[ExecutionSummary]
+    payins: list[PayInSummary]
 
 
 class AdminProfileRead(BaseModel):
@@ -177,12 +215,41 @@ def user_summary(profile, status, attempted_at, salary_kobo) -> UserSummary:
     result = kyc_result(profile, status, attempted_at)
     status = result.lower() if result in {"Verified", "Pending"} else "unverified"
     return UserSummary(id=profile.id, joined=profile.created_at, masked_email=masked_email(profile.notification_email),
-                       kyc_status=status, salary_kobo=salary_kobo)
+                       kyc_status=status, salary_kobo=salary_kobo,
+                       expected_salary_kobo=profile.expected_salary_kobo)
+
+
+def payin_rows(session: Database, owner_id: UUID | None = None) -> list[PayInSummary]:
+    reversal = aliased(LedgerMovement)
+    query = select(
+        SalaryCredit.id, SalaryCredit.reference, SalaryCredit.pay_cycle, LedgerMovement.amount_kobo,
+        LedgerMovement.posted_at, reversal.id.label("reversal_id"), SplitRun.id.label("run_id"),
+        SalaryCredit.recorded_by,
+    ).join(LedgerMovement, LedgerMovement.id == SalaryCredit.movement_id).outerjoin(
+        reversal, reversal.reversal_of_id == LedgerMovement.id,
+    ).outerjoin(SplitRun, SplitRun.salary_credit_id == SalaryCredit.id).where(or_(
+        SalaryCredit.reference.startswith("admin:"), SalaryCredit.reference.startswith("demo:"),
+    ))
+    if owner_id is not None:
+        query = query.where(SalaryCredit.owner_id == owner_id)
+    rows = []
+    for row in session.execute(query.order_by(
+        SalaryCredit.pay_cycle.desc(), LedgerMovement.posted_at.desc(), SalaryCredit.id,
+    )).mappings():
+        status = "reversed" if row["reversal_id"] is not None else "completed" if row["run_id"] else "not_run"
+        rows.append(PayInSummary(
+            id=row["id"], reference=row["reference"], pay_cycle=row["pay_cycle"],
+            amount_kobo=row["amount_kobo"], posted_at=row["posted_at"], reversed=row["reversal_id"] is not None,
+            run_id=row["run_id"], recorded_by=row["recorded_by"], split_status=status,
+            test_payin=row["reference"].startswith(("admin:", "demo:")),
+        ))
+    return rows
 
 
 def execution_rows(session: Database, owner_id: UUID | None = None) -> list[ExecutionSummary]:
     query = select(
         SplitRun.id, SplitRun.created_at, SalaryCredit.pay_cycle, SplitRun.trigger, SplitRun.salary_kobo, SplitRun.remaining_kobo,
+        or_(SalaryCredit.reference.startswith("admin:"), SalaryCredit.reference.startswith("demo:")).label("simulated"),
     ).join(SalaryCredit, SalaryCredit.id == SplitRun.salary_credit_id)
     if owner_id is not None:
         query = query.where(SplitRun.owner_id == owner_id)
@@ -230,11 +297,13 @@ def list_users(session: Database) -> list[UserSummary]:
 def execution_history(session: Database) -> ExecutionHistory:
     salary = posted_salary().subquery()
     total = session.scalar(select(func.coalesce(func.sum(salary.c.amount_kobo), 0)))
-    return ExecutionHistory(total_salary_kobo=int(total), executions=execution_rows(session))
+    return ExecutionHistory(
+        total_salary_kobo=int(total), executions=execution_rows(session), payins=payin_rows(session),
+    )
 
 
 @router.get("/users/{owner_id}", response_model=UserDetail)
-def get_user(owner_id: UUID, session: Database) -> UserDetail:
+def get_user(owner_id: UUID, request: Request, session: Database) -> UserDetail:
     row = session.execute(users_query().where(Profile.id == owner_id)).one_or_none()
     if row is None:
         raise HTTPException(404, "PaySplit user not found.")
@@ -264,10 +333,57 @@ def get_user(owner_id: UUID, session: Database) -> UserDetail:
     ).order_by(SplitOutcome.position)).mappings()
     return UserDetail(
         user=user_summary(*row), financially_eligible=profile.financially_eligible,
+        salary_simulation_enabled=request.app.state.settings.salary_simulation_enabled,
         kyc_result=kyc_result(profile, status, attempted_at), kyc_updated_at=attempted_at,
         salary_accounts=accounts, rules=[RuleSummary.model_validate(rule) for rule in rules],
         wallets=[WalletSummary(id=wallet.id, name=wallet.name, category=wallet.category, color=wallet.color,
                                target_kobo=wallet.target_kobo, balance_kobo=balance) for wallet, balance in wallets],
         beneficiaries=[BeneficiarySummary.model_validate(item) for item in beneficiaries],
         executions=executions, outcomes=[OutcomeSummary.model_validate(item) for item in outcomes],
+        payins=payin_rows(session, owner_id),
+    )
+
+
+def _current_pay_cycle() -> date:
+    """Use the current Africa/Lagos month start."""
+    from zoneinfo import ZoneInfo
+
+    now = datetime.now(ZoneInfo("Africa/Lagos"))
+    return now.date().replace(day=1)
+
+
+@router.post("/users/{owner_id}/salary-payins", response_model=PayInResult)
+def simulate_salary_payin(
+    owner_id: UUID, payload: PayInRequest, request: Request, user: User, session: Database,
+) -> PayInResult:
+    """Record a test credit and run the same split engine used for confirmed payments."""
+    if not request.app.state.settings.salary_simulation_enabled:
+        raise HTTPException(404, "Salary simulation is disabled for this deployment")
+    profile = session.scalar(select(Profile).where(Profile.id == owner_id).with_for_update())
+    if profile is None:
+        raise HTTPException(404, "PaySplit user not found.")
+    if not profile.financially_eligible:
+        raise HTTPException(403, "Only a verified user can receive a simulated salary pay-in.")
+    pay_cycle = payload.pay_cycle or _current_pay_cycle()
+    reference = f"admin:{owner_id}:{pay_cycle.isoformat()}"
+    existing = session.scalar(select(SalaryCredit.id).where(SalaryCredit.reference == reference))
+    try:
+        credit, run, run_error = record_confirmed_salary(
+            session, owner_id, reference, pay_cycle, payload.amount_kobo, recorded_by=user.id,
+        )
+        if existing is None:
+            session.add(AdminAuditEvent(actor_id=user.id, action="salary_payin_recorded"))
+        session.commit()
+    except ExecutionError as exc:
+        session.rollback()
+        raise HTTPException(exc.status, str(exc)) from None
+
+    movement = session.get_one(LedgerMovement, credit.movement_id)
+    reversal = session.scalar(select(LedgerMovement.id).where(LedgerMovement.reversal_of_id == movement.id))
+    status = "reversed" if reversal is not None else "completed" if run is not None else "not_run"
+    return PayInResult(
+        id=credit.id, reference=credit.reference, pay_cycle=credit.pay_cycle, amount_kobo=movement.amount_kobo,
+        posted_at=movement.posted_at, reversed=reversal is not None, run_id=run.id if run else None,
+        recorded_by=credit.recorded_by, split_status=status, test_payin=True,
+        run=read_run(session, run) if run else None, run_error=run_error,
     )

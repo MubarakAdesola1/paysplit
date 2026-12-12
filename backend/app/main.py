@@ -18,6 +18,7 @@ from .execution_api import router as execution_router
 from .provider_api import router as provider_router
 from .hepaid_api import router as hepaid_router
 from .history_api import router as history_router
+from .demo_api import router as demo_router
 from .ledger_models import BeneficiaryPayout
 from .models import AdminAuditEvent, AdminProfile, Notification, Profile
 from .notifications import notification_worker
@@ -28,20 +29,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        database_url = settings.active_database_url
         engine = (
             create_engine(
-                settings.database_url.get_secret_value(),
+                database_url.get_secret_value(),
                 pool_pre_ping=True,
                 hide_parameters=True,
                 connect_args={"connect_timeout": 5},
             )
-            if settings.database_url
+            if database_url
             else None
         )
         app.state.engine = engine
         stop = asyncio.Event()
         worker = (asyncio.create_task(notification_worker(engine, settings, stop))
-                  if engine is not None and settings.smtp_enabled else None)
+                  if engine is not None and settings.smtp_enabled and not settings.demo_mode else None)
         try:
             with httpx.Client(timeout=5.0) as client, httpx.Client(timeout=8.0) as provider_client:
                 app.state.auth_client = client
@@ -110,6 +112,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(hepaid_router)
     app.include_router(history_router)
     app.include_router(admin_router)
+    if settings.demo_mode:
+        app.include_router(demo_router)
     return app
 
 

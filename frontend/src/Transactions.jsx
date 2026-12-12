@@ -5,7 +5,7 @@ import { dateLabel, money } from './demo.js'
 import { Dialog, Empty, Next, PageTitle, Status, useDemo } from './shared.jsx'
 import { ApiCollectionStatus } from './Destinations.jsx'
 import { useApiCollection } from './useApiWallets.js'
-import { listTransactionHistory, walletApiMode } from './walletApi.js'
+import { demoModeEnabled, listTransactionHistory, walletApiMode } from './walletApi.js'
 import { downloadStatement, statementCsv, statementPdf, statementRows } from './statements.js'
 import backIcon from './assets/otp-back.svg'
 
@@ -103,6 +103,7 @@ export function Transactions({ remote: inherited } = {}) {
   const openExport = () => setExportOpen(true)
   return <div className="page transactions-page"><PageTitle title={<><span className="transaction-desktop-title">Transactions</span><span className="transaction-mobile-title">History</span></>}>{rows && <button className="primary desktop-ledger-export" onClick={openExport}><ArrowDownToLine size={16}/> Export Statement</button>}</PageTitle>
     <p className="crumb"><Link to="/dashboard">Dashboard</Link> / Transactions</p>
+    {(demoModeEnabled || rows?.some(row => row.simulated)) && <p className="muted">Ledger includes simulated activity</p>}
     {rows ? <Ledger title="Transactions & Splits History" rows={rows} focusSearch={params.has('search')} mobileExport={openExport} testLedger={walletApiMode}/> :
       <ApiCollectionStatus result={remote} label="transaction history"/>}
     {exportOpen && rows && <StatementDialog rows={rows} testLedger={walletApiMode} onClose={() => setExportOpen(false)}/>}
@@ -132,7 +133,7 @@ export function TransactionDetail({ receipt = false }) {
           ['Timestamp', row.date.includes('T') ? new Intl.DateTimeFormat('en-NG', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Lagos' }).format(new Date(row.date)) : dateLabel(row.date)],
           [canReceipt ? 'Settlement Reference' : 'Outcome Reference', row.reference ?? row.id]
         ].map(([label, value]) => <div key={label} className="between"><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-        <p className="muted receipt-note">{walletApiMode ? canReceipt ? 'PaySplit test ledger posting' : 'PaySplit test split outcome' : 'Simulated PaySplit transaction'}{row.note ? ' · ' + row.note : ''}</p>
+        <p className="muted receipt-note">{!walletApiMode || row.simulated ? 'Simulated PaySplit transaction' : canReceipt ? 'PaySplit test ledger posting' : 'PaySplit test split outcome'}{row.note ? ' · ' + row.note : ''}</p>
         {canReceipt && <div className="actions form-actions receipt-actions">{receipt ? <><button onClick={() => window.print()}>Print receipt</button><button className="primary" onClick={() => exportLedger([row], walletApiMode)}><ArrowDownToLine size={16}/> Export</button></> : <Link className="button primary" to={'/transactions/' + id + '/receipt'}>View Receipt <Next/></Link>}</div>}
       </section> : <Empty title="Transaction unavailable">{walletApiMode ? 'Receipts are available for your posted transactions.' : 'This reference does not exist in your demo history.'}</Empty>}
     </Dialog>

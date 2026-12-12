@@ -20,10 +20,11 @@ def include_name(name, type_, parent_names):
 
 
 options["include_name"] = include_name
-if settings.database_url is None:
-    raise RuntimeError("Set DATABASE_URL before running Alembic.")
+database_url = settings.active_database_url
+if database_url is None:
+    raise RuntimeError("Set DATABASE_URL, or DEMO_DATABASE_URL for local demo mode, before running Alembic.")
 
-url = settings.database_url.get_secret_value()
+url = database_url.get_secret_value()
 if context.is_offline_mode():
     context.configure(url=url, literal_binds=True, **options)
     with context.begin_transaction():

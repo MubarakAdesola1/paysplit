@@ -15,12 +15,16 @@ class Base(DeclarativeBase):
 
 class Profile(Base):
     __tablename__ = "profiles"
-    __table_args__ = (CheckConstraint("expected_payday BETWEEN 1 AND 31", name="profile_expected_payday_range"),)
+    __table_args__ = (
+        CheckConstraint("expected_payday BETWEEN 1 AND 31", name="profile_expected_payday_range"),
+        CheckConstraint("expected_salary_kobo BETWEEN 1 AND 100000000000", name="profile_expected_salary_range"),
+    )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     financially_eligible: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     notification_email: Mapped[str | None] = mapped_column(String(254))
     expected_payday: Mapped[int | None] = mapped_column(SmallInteger)
+    expected_salary_kobo: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -36,7 +40,8 @@ class AdminProfile(Base):
 class AdminAuditEvent(Base):
     __tablename__ = "admin_audit_events"
     __table_args__ = (CheckConstraint(
-        "action IN ('admin_access_granted', 'admin_access_denied', 'admin_profile_updated')",
+        "action IN ('admin_access_granted', 'admin_access_denied', 'admin_profile_updated', "
+        "'salary_payin_recorded')",
         name="admin_audit_event_action",
     ),)
 

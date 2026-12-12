@@ -21,6 +21,7 @@ class SalaryRead(BaseModel):
     posted_at: datetime
     reversed: bool
     run_id: UUID | None
+    simulated: bool = False
 
 
 class RunRequest(BaseModel):
@@ -62,6 +63,7 @@ class RunRead(BaseModel):
     beneficiary_payout_kobo: int
     remaining_kobo: int
     outcomes: list[OutcomeRead]
+    simulated: bool = False
 
 
 def read_run(session: Database, run: SplitRun) -> RunRead:
@@ -81,6 +83,7 @@ def read_run(session: Database, run: SplitRun) -> RunRead:
         outcomes.append(outcome)
     return RunRead(
         id=run.id, pay_cycle=credit.pay_cycle, trigger=run.trigger, salary_kobo=run.salary_kobo,
+        simulated=credit.reference.startswith(("demo:", "admin:")),
         allocated_kobo=run.wallet_allocated_kobo + run.simulated_beneficiary_kobo,
         wallet_allocated_kobo=run.wallet_allocated_kobo, simulated_beneficiary_kobo=run.simulated_beneficiary_kobo - payout_total,
         beneficiary_payout_kobo=payout_total, remaining_kobo=run.remaining_kobo, outcomes=outcomes,
@@ -91,7 +94,8 @@ def read_run(session: Database, run: SplitRun) -> RunRead:
 def list_salary_credits(user: User, session: Database):
     reversal = aliased(LedgerMovement)
     query = (
-        select(SalaryCredit.pay_cycle, LedgerMovement.amount_kobo, LedgerMovement.posted_at, reversal.id, SplitRun.id)
+        select(SalaryCredit.pay_cycle, LedgerMovement.amount_kobo, LedgerMovement.posted_at,
+               reversal.id, SplitRun.id, SalaryCredit.reference)
         .join(LedgerMovement, LedgerMovement.id == SalaryCredit.movement_id)
         .outerjoin(reversal, reversal.reversal_of_id == LedgerMovement.id)
         .outerjoin(SplitRun, SplitRun.salary_credit_id == SalaryCredit.id)
@@ -99,8 +103,9 @@ def list_salary_credits(user: User, session: Database):
         .order_by(SalaryCredit.pay_cycle.desc())
     )
     return [
-        SalaryRead(pay_cycle=cycle, salary_kobo=amount, posted_at=posted_at, reversed=reversal_id is not None, run_id=run_id)
-        for cycle, amount, posted_at, reversal_id, run_id in session.execute(query)
+        SalaryRead(pay_cycle=cycle, salary_kobo=amount, posted_at=posted_at, reversed=reversal_id is not None,
+                   run_id=run_id, simulated=reference.startswith(("demo:", "admin:")))
+        for cycle, amount, posted_at, reversal_id, run_id, reference in session.execute(query)
     ]
 
 

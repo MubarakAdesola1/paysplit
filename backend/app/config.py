@@ -4,9 +4,11 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import AnyHttpUrl, SecretStr, field_validator
+from pydantic import AnyHttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import make_url
+
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 class Settings(BaseSettings):
@@ -18,7 +20,10 @@ class Settings(BaseSettings):
     )
 
     app_env: Literal["development", "production"] = "development"
+    demo_mode: bool = False
+    salary_simulation_enabled: bool = False
     database_url: SecretStr | None = None
+    demo_database_url: SecretStr | None = None
     frontend_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
     supabase_url: AnyHttpUrl | None = None
     supabase_publishable_key: SecretStr | None = None
@@ -44,6 +49,10 @@ class Settings(BaseSettings):
     def smtp_enabled(self) -> bool:
         password = self.smtp_password.get_secret_value() if self.smtp_password else ""
         return bool(self.smtp_host and self.smtp_from_email and bool(self.smtp_username) == bool(password))
+
+    @property
+    def active_database_url(self) -> SecretStr | None:
+        return self.demo_database_url if self.demo_mode else self.database_url
 
     @field_validator("admin_user_ids", mode="before")
     @classmethod
@@ -78,15 +87,32 @@ class Settings(BaseSettings):
             raise ValueError("PAYSTACK_TEST_SECRET_KEY must be a Paystack test secret key")
         return value
 
-    @field_validator("database_url")
+    @model_validator(mode="after")
+    def validate_demo_mode(self):
+        if not self.demo_mode:
+            return self
+        if self.app_env != "development":
+            raise ValueError("DEMO_MODE may only be enabled with APP_ENV=development")
+        if not self.demo_database_url:
+            raise ValueError("DEMO_MODE requires a dedicated loopback DEMO_DATABASE_URL")
+        demo = make_url(self.demo_database_url.get_secret_value())
+        if demo.host not in LOOPBACK_HOSTS or not demo.database or demo.query.keys() & {"host", "hostaddr", "port", "dbname", "service"}:
+            raise ValueError("DEMO_DATABASE_URL must name a local PostgreSQL database without connection-routing overrides")
+        if self.database_url:
+            normal = make_url(self.database_url.get_secret_value())
+            if normal.host in LOOPBACK_HOSTS and (normal.port or 5432, normal.database) == (demo.port or 5432, demo.database):
+                raise ValueError("DEMO_DATABASE_URL must be separate from DATABASE_URL")
+        return self
+
+    @field_validator("database_url", "demo_database_url", mode="before")
     @classmethod
-    def validate_database_url(cls, value: SecretStr | None) -> SecretStr | None:
-        if value is None:
-            return value
-        raw = value.get_secret_value()
+    def validate_database_url(cls, value, info) -> SecretStr | None:
+        if value is None or (info.field_name == "demo_database_url" and isinstance(value, str) and not value.strip()):
+            return None
+        raw = value.get_secret_value() if isinstance(value, SecretStr) else value
         url = make_url(raw.replace("postgres://", "postgresql://", 1) if raw.startswith("postgres://") else raw)
         if url.drivername not in {"postgresql", "postgresql+psycopg"}:
-            raise ValueError("DATABASE_URL must use PostgreSQL with psycopg")
+            raise ValueError("Database URLs must use PostgreSQL with psycopg")
         return SecretStr(url.set(drivername="postgresql+psycopg").render_as_string(hide_password=False))
 
     @field_validator("frontend_origins", mode="before")

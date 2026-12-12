@@ -2,6 +2,8 @@ import { createClient } from '@supabase/supabase-js'
 
 const configuredApiUrl = import.meta.env.VITE_API_BASE_URL?.trim()
 export const walletApiMode = Boolean(configuredApiUrl)
+// Selects the local salary setup presentation for an API-backed demo.
+export const demoModeEnabled = walletApiMode && import.meta.env.VITE_DEMO_MODE === 'true'
 const apiPrefix = '/api/v1'
 const apiUrlError = 'Set VITE_API_BASE_URL to an absolute PaySplit API URL, such as http://127.0.0.1:8000.'
 
@@ -252,7 +254,8 @@ export async function listNotifications(signal) {
 function adminUser(row) {
   return { ...row, name: row.masked_email ?? 'User ' + row.id.slice(0, 8),
     status: { verified: 'Verified', pending: 'Pending', unverified: 'Unverified' }[row.kyc_status],
-    salary: row.salary_kobo === null ? null : row.salary_kobo / 100 }
+    salary: row.salary_kobo === null ? null : row.salary_kobo / 100,
+    expectedSalary: row.expected_salary_kobo === null ? null : row.expected_salary_kobo / 100 }
 }
 
 export const adminApi = {
@@ -269,7 +272,13 @@ export const adminApi = {
         method: row.fixed_kobo === null ? 'percentage' : 'fixed',
         value: (row.fixed_kobo ?? row.percentage_bps) / 100, active: row.status === 'active' }))
     }
-  }
+  },
+  recordPayIn: (id, body) => request('/admin/users/' + encodeURIComponent(id) + '/salary-payins', { body })
+}
+
+export const salaryPreferenceApi = {
+  read: signal => request('/me/salary-preferences', { signal }),
+  save: body => request('/me/salary-preferences', { method: 'PUT', body })
 }
 
 export const paydayApi = {
@@ -287,6 +296,7 @@ export async function listTransactionHistory(signal) {
     status: historyStatuses[row.status],
     posted: row.status === 'posted' || row.status === 'payout_succeeded',
     destinationType: row.destination_type,
+    simulated: row.simulated,
     note: row.note === 'rounds_to_zero' ? 'Rounds down to zero' :
       row.note === 'insufficient_funds' ? 'Insufficient funds' : row.note === 'recipient_required' ? 'Test payout details required' : ''
   }))

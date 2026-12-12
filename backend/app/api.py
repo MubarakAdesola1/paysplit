@@ -95,6 +95,35 @@ def update_payday(payload: PaydaySetting, user: User, session: Database) -> Payd
     return payload
 
 
+class SalaryPreferences(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_payday: Annotated[int, Field(strict=True, ge=1, le=31)] | None = None
+    expected_salary_kobo: Annotated[int, Field(strict=True, ge=1, le=MAX_TARGET_KOBO)] | None = None
+
+
+@router.get("/me/salary-preferences", response_model=SalaryPreferences)
+def read_salary_preferences(user: User, session: Database) -> SalaryPreferences:
+    row = session.execute(select(Profile.expected_payday, Profile.expected_salary_kobo).where(
+        Profile.id == user.id,
+    )).one_or_none()
+    return SalaryPreferences(
+        expected_payday=row[0] if row else None,
+        expected_salary_kobo=row[1] if row else None,
+    )
+
+
+@router.put("/me/salary-preferences", response_model=SalaryPreferences)
+def update_salary_preferences(payload: SalaryPreferences, user: User, session: Database) -> SalaryPreferences:
+    ensure_profile(session, user.id)
+    session.execute(update(Profile).where(Profile.id == user.id).values(
+        expected_payday=payload.expected_payday,
+        expected_salary_kobo=payload.expected_salary_kobo,
+    ))
+    session.commit()
+    return payload
+
+
 class NotificationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

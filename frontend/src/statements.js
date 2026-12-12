@@ -13,7 +13,7 @@ export function statementRows(rows, testLedger, from = '', to = '') {
     reference: row.reference ?? row.id,
     name: row.name,
     date: statementDay(row.date),
-    status: row.status,
+    status: row.simulated ? 'Simulated · ' + row.status : row.status,
     amount: Number(row.amount).toFixed(2)
   })).filter(row => (!from || row.date >= from) && (!to || row.date <= to))
 }

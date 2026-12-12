@@ -160,15 +160,21 @@ def execute_split(session: Session, owner_id: UUID, pay_cycle: date, trigger: st
             session.add(BeneficiaryPayout(outcome_id=outcome_id, owner_id=owner_id, product_id=hepaid_account.product_id,
                                           destination=destinations[rule.beneficiary_id]))
     session.flush()
-    record_notification(session, owner_id, "split_completed", run.id, "Salary split completed",
+    title = "Simulated salary split completed" if credit.reference.startswith(("demo:", "admin:")) else "Salary split completed"
+    record_notification(session, owner_id, "split_completed", run.id, title,
                         "Your salary split finished. View your history for postings and any skipped or pending allocations.")
     return run
 
 
 def record_confirmed_salary(
-    session: Session, owner_id: UUID, reference: str, pay_cycle: date, amount_kobo: int, *, automatic: bool = True,
+    session: Session, owner_id: UUID, reference: str, pay_cycle: date, amount_kobo: int, *,
+    automatic: bool = True, recorded_by: UUID | None = None,
 ) -> tuple[SalaryCredit, SplitRun | None, str | None]:
-    """Internal confirmation path. Eligible credits may be split in the same transaction."""
+    """Internal confirmation path shared by provider webhooks and admin test pay-ins.
+
+    `recorded_by` attributes a manually recorded test credit to the acting administrator.
+    Provider-confirmed credits leave it empty.
+    """
     reference = reference.strip()
     if not reference or len(reference) > 120 or "\x00" in reference:
         raise ExecutionError(422, "Supply a valid salary reference.")
@@ -190,7 +196,10 @@ def record_confirmed_salary(
                 clearing = _account(session, owner_id, "clearing")
                 salary = _account(session, owner_id, "salary")
                 movement = _post(session, owner_id, clearing.id, salary.id, amount_kobo, "salary_credit")
-                credit = SalaryCredit(owner_id=owner_id, reference=reference, pay_cycle=pay_cycle, movement_id=movement.id)
+                credit = SalaryCredit(
+                    owner_id=owner_id, reference=reference, pay_cycle=pay_cycle, movement_id=movement.id,
+                    recorded_by=recorded_by,
+                )
                 session.add(credit)
                 session.flush()
         except IntegrityError as exc:

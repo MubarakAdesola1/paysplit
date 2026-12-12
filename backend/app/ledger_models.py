@@ -82,6 +82,7 @@ class SalaryCredit(Base):
     reference: Mapped[str] = mapped_column(String(120))
     pay_cycle: Mapped[date] = mapped_column(Date)
     movement_id: Mapped[UUID] = mapped_column(Uuid)
+    recorded_by: Mapped[UUID | None] = mapped_column(Uuid)
 
 
 class SplitRun(Base):
